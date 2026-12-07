@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorepaper · Pixel Quest</title>
+<!-- Shorepaper · Pixel Quest: thế giới game 8-bit; icon nằm trên đảo cỏ có vách đất, cây, nhà nhỏ; biển lấp lánh,
+     thuyền buồm, chim bay và một nhân vật nhỏ đi dạo. Tự thiết kế, GPL-3.0. -->
+<link rel="stylesheet" href="mine/theme.css">
+<style>html, body { background: #2f7fcf; } #art { image-rendering: pixelated; }</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="mine/common.js"></script>
+<script>
+const T = 0.42;
+const PAL = {
+  grass: hex('#5bb04a'), grass2: hex('#4fa041'), cliff: hex('#8a5a2b'), cliffDark: hex('#6b4220'),
+  sand: hex('#e8d08a'), sand2: hex('#dcc27a'), shallow: hex('#4fb6e0'), water: hex('#2f7fcf'), deep: hex('#2a6abb'), foam: hex('#cdeffc'),
+  flowers: [hex('#ffe14d'), hex('#ff6b6b'), hex('#ffffff'), hex('#b77dff')],
+};
+const SPR = {
+  tree: { rows: ['..ggg..', '.gGgGg.', 'gGgggGg', 'ggGgGgg', 'gggGggg', '.ggggg.', '..ttt..', '...t...'], pal: { g: '#2f7d32', G: '#4caf3f', t: '#7a4a22' } },
+  pine: { rows: ['...g...', '..gGg..', '..ggg..', '.gGggg.', '.ggGgg.', 'gggggGg', '...t...', '...t...'], pal: { g: '#1f6a3a', G: '#2f8a4a', t: '#6b3e1f' } },
+  house: { rows: ['...rrr...', '..rRrrr..', '.rrrrRrr.', 'rrrrrrrrr', '.wwwwwww.', '.wdwwwOw.', '.wdwwwww.', '.wwwwwww.'], pal: { r: '#c0392b', R: '#e0533f', w: '#f1e3c6', d: '#6b3e1f', O: '#5dade2' } },
+  rock: { rows: ['.ss.', 'sSss', 'ssss'], pal: { s: '#8d8d8d', S: '#c2c2c2' } },
+  bush: { rows: ['.bb.', 'bBbb', 'bbbb'], pal: { b: '#3c9a3a', B: '#6cc45a' } },
+  heroA: { rows: ['.hhh.', '.fff.', 'bbbbb', '.bbb.', '.bbb.', '.l.l.', '.l.l.'], pal: { h: '#5a3a1a', f: '#f2c49b', b: '#2e86de', l: '#333333' } },
+  heroB: { rows: ['.hhh.', '.fff.', 'bbbbb', '.bbb.', '.bbb.', 'l...l', '.l.l.'], pal: { h: '#5a3a1a', f: '#f2c49b', b: '#2e86de', l: '#333333' } },
+  boat: { rows: ['...s...', '..ss...', '.sss...', 'bbbbbbb', '.bbbbb.'], pal: { s: '#fafafa', b: '#8b5a2b' } },
+  bird: { rows: ['b...b', '.b.b.', '..b..'], pal: { b: '#ffffff' } },
+};
+const PXs = () => P.pixel;
+const snapP = v => Math.round(v / PXs()) * PXs();
+function sprite(g, sp, x, y, flip) {
+  const k = PXs(), rows = sp.rows, wd = rows[0].length;
+  x = snapP(x); y = snapP(y);
+  for (let j = 0; j < rows.length; j++) for (let i = 0; i < wd; i++) {
+    const ch = rows[j][flip ? wd - 1 - i : i];
+    if (ch === '.') continue;
+    g.fillStyle = sp.pal[ch]; g.fillRect(x + i * k, y + j * k, k, k);
+  }
+}
+const grassAt = (x, y) => fieldAt(x, y) > T;
+
+// Nền vẽ trên card đồ hoạ mỗi khung (xem mine/common.js): trường quanh icon trộn dần cũ→mới nên đường bờ trượt mượt
+const SHADER = `
+const float T = 0.42;
+float fn(float x, float y) { return fieldAt(vec2(x, y)) + (tex(x / 3.0, y / 3.0) - 0.5) * 0.08; }
+vec3 paint(vec2 p, vec2 dp) {
+  float k = u_pixel;
+  float cx = floor(p.x / k), cy = floor(p.y / k);
+  float x = (cx + 0.5) * k, y = (cy + 0.5) * k;
+  float f = fn(x, y);
+  float r = hash2(vec2(cx, cy), 11.0);
+  vec3 c;
+  if (f > T) {
+    if (fn(x, y + k) <= T) c = vec3(107.0, 66.0, 32.0);
+    else if (fn(x, y + 2.0 * k) <= T) c = vec3(138.0, 90.0, 43.0);
+    else if (r > 0.985) { float q = hash2(vec2(cx, cy), 12.0); c = q < 0.25 ? vec3(255.0, 225.0, 77.0) : q < 0.5 ? vec3(255.0, 107.0, 107.0) : q < 0.75 ? vec3(255.0, 255.0, 255.0) : vec3(183.0, 125.0, 255.0); }
+    else c = (r < 0.28 || tex(x / 1.2, y / 1.2) > 0.62) ? vec3(79.0, 160.0, 65.0) : vec3(91.0, 176.0, 74.0);
+  } else if (f > T - 0.035) c = r < 0.3 ? vec3(220.0, 194.0, 122.0) : vec3(232.0, 208.0, 138.0);
+  else if (f > T - 0.085) c = r > 0.96 ? vec3(205.0, 239.0, 252.0) : vec3(79.0, 182.0, 224.0);
+  else if (f > 0.06) c = r > 0.993 ? vec3(205.0, 239.0, 252.0) : vec3(47.0, 127.0, 207.0);
+  else c = r > 0.995 ? vec3(79.0, 182.0, 224.0) : vec3(42.0, 106.0, 187.0);
+  return c;
+}
+`;
+
+function decorate(g) {
+  const k = PXs(), placed = [];
+  const free = (x, y, wd, ht) => {
+    for (const [px, py] of [[x, y], [x + wd, y], [x, y + ht], [x + wd, y + ht], [x + wd / 2, y + ht / 2]]) {
+      if (fieldAt(px, py + 2 * k) < T + 0.04 || insideIcon(px, py, 6)) return false;
+    }
+    return !placed.some(p => x < p.x + p.w && x + wd > p.x && y < p.y + p.h && y + ht > p.y);
+  };
+  const place = (sp, n, shadow) => {
+    const wd = sp.rows[0].length * k, ht = sp.rows.length * k;
+    for (let i = 0, tries = 0; i < n && tries < n * 60; tries++) {
+      const x = snapP(rnd() * W), y = snapP(rnd() * H);
+      if (!free(x, y, wd, ht)) continue;
+      placed.push({ x, y, w: wd, h: ht });
+      if (shadow) { g.fillStyle = 'rgba(0,40,0,0.25)'; g.fillRect(x + k, y + ht - k, wd - k, k * 1.5); }
+      sprite(g, sp, x, y, rnd() < 0.5);
+      i++;
+    }
+  };
+  const area = Math.max(1, icons.length / 4);
+  place(SPR.house, Math.round(P.houses * area), true);
+  place(SPR.tree, Math.round(P.trees * area), true);
+  place(SPR.pine, Math.round(P.trees * 0.6 * area), true);
+  place(SPR.bush, Math.round(P.trees * 0.8 * area), false);
+  place(SPR.rock, Math.round(P.trees * 0.5 * area), false);
+  heroHome = placed.length ? placed[0] : null;
+}
+
+/* ---- nhân vật đi dạo, thuyền, chim, nước lấp lánh ---- */
+let hero = null, boats = [], birds = [], sparkles = [], heroHome = null, shore = [], pclouds = [], fish = [], bflies = [];
+const CLOUD = { rows: ['...wwww.....', '.wwwwwwww...', 'wwwwwwwwwww.', '.wwwwwwwwwww', '...wwwwwww..'], pal: { w: '#ffffff' } };
+const CLOUD_SH = { rows: CLOUD.rows, pal: { w: 'rgba(10,40,90,0.18)' } };
+function randomGrass() {
+  for (let i = 0; i < 200; i++) { const x = Math.random() * W, y = Math.random() * H; if (fieldAt(x, y) > T + 0.08) return [x, y]; }
+  return null;
+}
+function reset() {
+  const p = randomGrass();
+  hero = P.hero === 1 && p ? { x: p[0], y: p[1], tx: p[0], ty: p[1], wait: 1, flip: false } : null;
+  boats = [];
+  for (let i = 0; i < P.boats; i++) {
+    for (let k = 0; k < 100; k++) {
+      const x = Math.random() * W, y = Math.random() * H;
+      if (fieldAt(x, y) < 0.15 && fieldAt(x + 40, y) < 0.15) { boats.push({ x, y, v: (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 8) }); break; }
+    }
+  }
+  birds = [];
+  sparkles = [];
+  computeShore();                                   // ô nước sát bờ cát: sóng vỗ
+  pclouds = Array.from({ length: Math.round(P.clouds * 5 * (W * H) / (1920 * 1080)) }, () => ({ x: Math.random() * W, y: Math.random() * H, v: 6 + Math.random() * 8, s: 1 + (Math.random() * 2 | 0) }));
+  fish = [];
+  bflies = Array.from({ length: 4 }, () => { const p = randomGrass(); return p ? { x: p[0], y: p[1], ph: Math.random() * 6, col: ['#ffd23f', '#ff7eb6', '#ffffff'][(Math.random() * 3) | 0] } : null; }).filter(Boolean);
+}
+function relayout() {
+  computeShore();
+  if (hero && fieldAt(hero.x, hero.y + 6) <= T + 0.04) { const p = randomGrass(); if (p) { hero.tx = p[0]; hero.ty = p[1]; } }
+  for (const b of bflies) if (fieldAt(b.x, b.y) <= T + 0.06) { const p = randomGrass(); if (p) { b.x = p[0]; b.y = p[1]; } }
+}
+function computeShore() {
+  shore = [];
+  const k = PXs();
+  for (let y = k / 2; y < H; y += k) for (let x = k / 2; x < W; x += k) {
+    const f = fieldAt(x, y) + (tex(x / 3, y / 3) - 0.5) * 0.08;
+    if (f > T - 0.065 && f <= T - 0.035) shore.push([x - k / 2, y - k / 2, f]);
+  }
+  if (shore.length > 6000) shore = shore.filter((_, i) => i % Math.ceil(shore.length / 6000) === 0);
+}
+function step(dt, now) {
+  if (hero) {
+    if (hero.wait > 0) {
+      hero.wait -= dt;
+      if (hero.wait <= 0) {
+        for (let i = 0; i < 40; i++) { const tx = hero.x + (Math.random() - 0.5) * 300, ty = hero.y + (Math.random() - 0.5) * 200; if (fieldAt(tx, ty) > T + 0.08) { hero.tx = tx; hero.ty = ty; break; } }
+      }
+    } else {
+      const dx = hero.tx - hero.x, dy = hero.ty - hero.y, d = Math.hypot(dx, dy);
+      const want = d < 2 ? 0 : Math.min(24, d * 1.2);            // gần tới thì chậm lại
+      hero.sp = approach(hero.sp || 0, want, 3, dt);
+      if (d < 2) { hero.wait = 1 + Math.random() * 3; hero.sp = 0; }
+      else {
+        const nx = hero.x + dx / d * hero.sp * dt, ny = hero.y + dy / d * hero.sp * dt;
+        if (fieldAt(nx, ny + 6) > T + 0.04) { hero.x = nx; hero.y = ny; hero.flip = dx < 0; } else { hero.wait = 0.5; hero.sp = 0; }
+      }
+    }
+  }
+  for (const b of boats) {
+    b.tv ??= b.v;
+    const ahead = b.x + (b.tv > 0 ? 50 : -20);
+    if (fieldAt(ahead, b.y + 10) > T - 0.12 || ahead < -40 || ahead > W + 40) b.tv = -Math.sign(b.tv) * (8 + Math.random() * 8);
+    b.v = approach(b.v, b.tv, 0.9, dt);                          // giảm tốc, dừng, rồi tăng tốc theo hướng mới
+    b.x += b.v * dt; b.bob = Math.sin(now / 600 + b.x * 0.05);
+  }
+  if (Math.random() < dt * 0.15 * P.birds) birds.push({ x: -20, y: Math.random() * H * 0.8, v: 40 + Math.random() * 30, ph: Math.random() * 6 });
+  for (const b of birds) b.x += b.v * dt;
+  birds = birds.filter(b => b.x < W + 30);
+  if (sparkles.length < 40 && Math.random() < dt * 20) {
+    const x = Math.random() * W, y = Math.random() * H;
+    if (fieldAt(x, y) < T - 0.09) sparkles.push({ x: snapP(x), y: snapP(y), t: 0 });
+  }
+  for (const s of sparkles) s.t += dt;
+  sparkles = sparkles.filter(s => s.t < 1.4);
+  for (const c of pclouds) { c.x += c.v * dt; if (c.x > W + 80) { c.x = -120; c.y = Math.random() * H; } }
+  // cá nhảy khỏi mặt nước
+  if (fish.length < 3 && Math.random() < dt * 0.6) { for (let i = 0; i < 10; i++) { const x = Math.random() * W, y = Math.random() * H; if (fieldAt(x, y) < T - 0.12) { fish.push({ x, y, t: 0, dir: Math.random() < 0.5 ? -1 : 1 }); break; } } }
+  for (const f of fish) f.t += dt;
+  fish = fish.filter(f => f.t < 1.2);
+  const tt = now / 1000;
+  for (const b of bflies) { const nx = b.x + Math.sin(tt * 0.9 + b.ph) * 18 * dt, ny = b.y + Math.cos(tt * 1.3 + b.ph) * 14 * dt; if (fieldAt(nx, ny) > T + 0.06) { b.x = nx; b.y = ny; } }
+  if (sparkles.length < 90 && Math.random() < dt * 40) { const x = Math.random() * W, y = Math.random() * H; if (fieldAt(x, y) < T - 0.09) sparkles.push({ x: snapP(x), y: snapP(y), t: 0 }); }
+}
+function overlay(g, now) {
+  const k = PXs(), t = now / 1000;
+  g.imageSmoothingEnabled = false;
+  // sóng vỗ bờ: vệt bọt trắng chạy dọc mép cát theo nhịp
+  g.fillStyle = 'rgba(235,250,255,0.85)';
+  for (const [x, y, f] of shore) { if (Math.sin(t * 2.2 - f * 90 + (x + y) * 0.002) > 0.55) g.fillRect(x, y, k, k); }
+  for (const f of fish) {
+    const q = f.t / 1.2, x = f.x + f.dir * q * 24, y = f.y - Math.sin(q * Math.PI) * 18;
+    g.fillStyle = '#ff9a3c'; g.fillRect(snapP(x), snapP(y), k * 2, k); g.fillStyle = '#ffd08a'; g.fillRect(snapP(x) + (f.dir > 0 ? k * 2 : -k), snapP(y), k, k);
+    if (q < 0.15 || q > 0.85) { g.fillStyle = 'rgba(235,250,255,0.9)'; g.fillRect(snapP(f.x + (q > 0.5 ? f.dir * 24 : 0)) - k, snapP(f.y) + k, k * 3, k); }
+  }
+  for (const s of sparkles) { const on = Math.sin(s.t / 1.4 * Math.PI); g.fillStyle = `rgba(230,250,255,${on})`; g.fillRect(s.x, s.y, k * 2, k); }
+  for (const b of boats) {
+    g.fillStyle = 'rgba(205,239,252,0.8)'; g.fillRect(snapP(b.x + (b.v > 0 ? -k * 2 : k * 7)), snapP(b.y + 4 * k), k * 2, k);
+    if (Math.abs(b.v) < 1.5) { g.fillStyle = 'rgba(205,239,252,0.5)'; g.fillRect(snapP(b.x) - k, snapP(b.y + 4 * k), k * 9, k); }
+    sprite(g, SPR.boat, b.x, b.y + ((b.bob || 0) > 0.6 ? -k : 0), (b.tv ?? b.v) < 0);
+  }
+  if (hero) {
+    const moving = hero.wait <= 0 && (hero.sp || 0) > 3;
+    const frame = moving && Math.floor(t * 6) % 2 ? SPR.heroB : SPR.heroA;
+    g.fillStyle = 'rgba(0,40,0,0.3)'; g.fillRect(snapP(hero.x) - k * 0, snapP(hero.y) + 6 * k, 5 * k, k);
+    sprite(g, frame, hero.x, hero.y - (moving && Math.floor(t * 6) % 2 ? k : 0) * 0, hero.flip);
+  }
+  for (const b of bflies) { const on = Math.floor(t * 8 + b.ph) % 2; g.fillStyle = b.col; g.fillRect(snapP(b.x), snapP(b.y), k, k); if (on) { g.fillRect(snapP(b.x) - k, snapP(b.y) - k, k, k); g.fillRect(snapP(b.x) + k, snapP(b.y) - k, k, k); } }
+  for (const c of pclouds) { const big = { rows: c.s > 1 ? CLOUD.rows.map(r => r + r.slice(4)) : CLOUD.rows }; sprite(g, { rows: big.rows, pal: CLOUD_SH.pal }, c.x + 40, c.y + 50); }
+  for (const c of pclouds) { const rows = c.s > 1 ? CLOUD.rows.map(r => r + r.slice(4)) : CLOUD.rows; g.globalAlpha = 0.92; sprite(g, { rows, pal: CLOUD.pal }, c.x, c.y); g.globalAlpha = 1; }
+  for (const b of birds) { const flap = Math.floor(t * 5 + b.ph) % 2; sprite(g, flap ? SPR.bird : { rows: ['.....', 'bb.bb', '..b..'], pal: SPR.bird.pal }, b.x, b.y + Math.sin(t + b.ph) * 6); }
+}
+
+startTheme({
+  shader: SHADER, uniforms: ['pixel'],
+  defaults: { sigma: 70, warp: 26, pixel: 4, trees: 6, houses: 1, hero: 1, boats: 3, birds: 1.5, clouds: 1 },
+  live: ['hero', 'boats', 'birds', 'clouds'],
+  decorate, reset, relayout, step, overlay,
+});
+</script>
+<script src="share.js"></script>
+</body>
+</html>

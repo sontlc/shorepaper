@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorepaper · Rice Terraces</title>
+<!-- Shorepaper · Rice Terraces: ruộng bậc thang nhìn từ trên cao; các bậc chạy vòng quanh icon (icon nằm trên đỉnh đồi có làng),
+     mặt nước trong ruộng lấp lánh, cò trắng bay, bóng mây trôi. Tự thiết kế, GPL-3.0. -->
+<link rel="stylesheet" href="mine/theme.css">
+<style>html, body { background: #7fa64a; }</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="mine/common.js"></script>
+<script>
+const T = 0.62;
+const SHADER = `
+const float T = 0.62;
+vec3 paint(vec2 p, vec2 dp) {
+  float x = p.x, y = p.y, t = uT;
+  float sg = u_sigma, gap = u_gap;
+  float f = fieldAt(p);
+  float n = tex(x / 1.5, y / 1.5);
+  vec3 c;
+  if (f > T) {
+    // đỉnh đồi: cây bụi xanh đậm, có lối đất
+    float m = tex(x / 1.2 + 30.0, y / 1.2 + 4.0);
+    c = mix(vec3(70.0, 112.0, 52.0), vec3(48.0, 86.0, 38.0), ss(0.45, 0.8, m));
+    c = mix(c, vec3(150.0, 120.0, 80.0), (1.0 - ss(T, T + 0.04, f)) * 0.6);
+  } else {
+    // khoảng cách quy đổi từ trường → các bậc ruộng chạy vòng quanh đồi, xa hơn là ruộng ô vuông
+    float d = sg * sqrt(-2.0 * log(max(f, 1e-6))) + (tex(x / 5.0, y / 5.0) - 0.5) * gap * 0.9;
+    float ringMax = sg * 4.2;
+    float band, ph;
+    if (d < ringMax) { band = floor(d / gap); ph = fract(d / gap); }
+    else {
+      vec2 q = vec2(x + (tex(x / 9.0, y / 9.0) - 0.5) * 30.0, y) / vec2(gap * 3.4, gap * 2.2);
+      band = floor(q.x) * 7.0 + floor(q.y) * 13.0; ph = min(fract(q.x) * 3.4 / 2.2, fract(q.y));
+    }
+    float r = hash2(vec2(band, band * 3.0 + 1.0), 21.0);
+    // mỗi bậc một màu: lúa non, ruộng ngập nước, lúa chín
+    vec3 young = mix(vec3(126.0, 184.0, 70.0), vec3(150.0, 200.0, 84.0), n);
+    vec3 water = mix(vec3(120.0, 170.0, 160.0), vec3(160.0, 205.0, 200.0), tex(x / 3.0 + t * 0.3, y / 1.2));
+    vec3 ripe = mix(vec3(214.0, 184.0, 88.0), vec3(230.0, 204.0, 110.0), n);
+    c = r < 0.55 ? young : r < 0.82 ? water : ripe;
+    c = mix(c, vec3(140.0, 175.0, 95.0), 0.25);
+    if (r >= 0.55 && r < 0.82) {
+      // mặt nước lấp lánh: vệt sáng trôi chậm
+      float sp = tex((x - t * 7.0) / 2.6 + 11.0, (y + t * 3.0) / 1.3);
+      c = mix(c, vec3(235.0, 248.0, 240.0), ss(0.66, 0.8, sp) * 0.5);
+      c = mix(c, vec3(95.0, 140.0, 70.0), ss(0.6, 0.85, tex(x / 0.6, y / 0.6)) * 0.35);
+    } else {
+      // luống lúa: vệt mảnh song song bờ
+      float rows = abs(sin(ph * gap * 1.6));
+      c *= 0.92 + 0.08 * rows;
+    }
+    // bờ ruộng: viền đất phía ngoài, bóng phía trong (tạo cảm giác bậc thấp dần)
+    float dike = 1.0 - ss(0.0, 0.1, ph);
+    c = mix(c, vec3(110.0, 132.0, 60.0), dike * 0.85);
+    float shade = ss(0.75, 1.0, ph);
+    c *= 1.0 - shade * 0.18;
+  }
+  return c + (hash2(dp, 8.0) - 0.5) * 6.0;
+}
+`;
+
+// làng trên đỉnh đồi: vài mái nhà nhỏ quanh icon (không đè icon)
+function decorate(g) {
+  for (let i = 0; i < 80; i++) {
+    const x = rnd() * W, y = rnd() * H, f = fieldAt(x, y);
+    if (f < T + 0.05 || insideIcon(x, y, 8)) continue;
+    if (rnd() < 0.5) {
+      g.fillStyle = 'rgba(30,50,20,0.3)'; g.fillRect(x + 2, y + 3, 12, 9);
+      g.fillStyle = rnd() < 0.5 ? '#9b4a2c' : '#6b5a48'; g.beginPath(); g.moveTo(x - 1, y + 4); g.lineTo(x + 6, y - 2); g.lineTo(x + 13, y + 4); g.lineTo(x + 13, y + 9); g.lineTo(x - 1, y + 9); g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(x - 1, y + 4, 14, 1.2);
+    } else {
+      g.fillStyle = 'rgba(20,40,15,0.3)'; g.beginPath(); g.arc(x + 3, y + 3, 6, 0, 7); g.fill();
+      g.fillStyle = '#3d6e2c'; g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill();
+      g.fillStyle = '#5a8f3c'; g.beginPath(); g.arc(x - 2, y - 2, 3, 0, 7); g.fill();
+    }
+  }
+}
+
+/* ---- cò bay theo đàn, bóng mây, người nông dân đội nón ---- */
+let birds = [], clouds = null, farmers = [];
+function newFlock() {
+  const y = Math.random() * H, dir = Math.random() < 0.5 ? 1 : -1, n = 3 + (Math.random() * 5 | 0);
+  return Array.from({ length: n }, (_, i) => ({ x: dir > 0 ? -40 - i * 26 : W + 40 + i * 26, y: y + (i % 2 ? 1 : -1) * i * 9, vx: dir * (38 + Math.random() * 6), ph: Math.random() * 6 }));
+}
+function reset() {
+  birds = []; for (let i = 0; i < Math.round(P.birds * 2); i++) birds.push(...newFlock().map(b => ({ ...b, x: b.x + (b.vx > 0 ? 1 : -1) * Math.random() * W })));
+  clouds = makeCloudShadows(Math.round(3 * (W * H) / (1920 * 1080)) + 1, 'rgba(30,50,20,0.17)', 16, 260);
+  relayout();
+}
+function relayout() {
+  farmers = [];
+  for (let i = 0; i < 40 && farmers.length < P.farmers; i++) {
+    const x = Math.random() * W, y = Math.random() * H, f = fieldAt(x, y);
+    if (f > 0.08 && f < T - 0.05) farmers.push({ x, y, tx: x, ty: y, ph: Math.random() * 6, wait: Math.random() * 3 });
+  }
+}
+function step(dt, now) {
+  for (const b of birds) b.x += b.vx * dt;
+  birds = birds.filter(b => b.x > -400 && b.x < W + 400);
+  if (birds.length < P.birds * 8 && Math.random() < dt * 0.15 * P.birds) birds.push(...newFlock());
+  if (clouds) clouds.step(dt);
+  for (const m of farmers) {
+    if (m.wait > 0) { m.wait -= dt; if (m.wait <= 0) { m.tx = m.x + (Math.random() - 0.5) * 80; m.ty = m.y + (Math.random() - 0.5) * 40; } continue; }
+    const dx = m.tx - m.x, dy = m.ty - m.y, d = Math.hypot(dx, dy);
+    if (d < 1 || fieldAt(m.tx, m.ty) > T - 0.03) { m.wait = 2 + Math.random() * 4; continue; }
+    m.x += dx / d * 6 * dt; m.y += dy / d * 6 * dt;
+  }
+}
+function overlay(g, now) {
+  const t = now / 1000;
+  if (clouds) clouds.draw(g);
+  for (const m of farmers) {
+    const bob = m.wait > 0 ? Math.sin(t * 2 + m.ph) * 0.6 : 0;   // đang cấy: cúi lên xuống
+    g.fillStyle = 'rgba(20,40,20,0.3)'; g.beginPath(); g.ellipse(m.x + 3, m.y + 3, 5, 2.5, 0, 0, 7); g.fill();
+    g.fillStyle = '#3b4f7a'; g.fillRect(m.x - 2, m.y - 1 + bob, 4, 4);
+    g.fillStyle = '#e8d9a8'; g.beginPath(); g.arc(m.x, m.y - 1 + bob, 4.2, 0, 7); g.fill();          // nón lá
+    g.fillStyle = 'rgba(150,120,60,0.6)'; g.beginPath(); g.arc(m.x, m.y - 1 + bob, 1.4, 0, 7); g.fill();
+  }
+  for (const b of birds) {
+    const flap = Math.sin(t * 5 + b.ph), dir = Math.sign(b.vx), y = b.y + Math.sin(t * 0.8 + b.ph) * 4;
+    for (const [ox, oy, col] of [[16, 22, 'rgba(30,50,20,0.22)'], [0, 0, '#fbfbf6']]) {
+      g.fillStyle = col; g.beginPath();
+      g.moveTo(b.x + ox - dir * 5, y + oy); g.quadraticCurveTo(b.x + ox, y + oy - 10 * flap, b.x + ox + dir * 2, y + oy - 14 * flap);
+      g.lineTo(b.x + ox + dir * 1, y + oy); g.quadraticCurveTo(b.x + ox, y + oy + 10 * flap, b.x + ox + dir * 2, y + oy + 14 * flap);
+      g.lineTo(b.x + ox + dir * 6, y + oy); g.closePath(); g.fill();
+      if (col !== '#fbfbf6') continue;
+      g.fillStyle = '#e0a020'; g.fillRect(b.x + ox + dir * 6, y - 0.6, dir * 4, 1.2);
+    }
+  }
+}
+
+startTheme({
+  shader: SHADER, uniforms: ['sigma', 'gap'], animated: true,
+  defaults: { sigma: 70, warp: 22, gap: 15, birds: 1, farmers: 6 },
+  live: ['birds', 'farmers'],
+  decorate, reset, relayout, step, overlay,
+});
+</script>
+<script src="share.js"></script>
+</body>
+</html>

@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorepaper · Zen Garden</title>
+<!-- Shorepaper · Zen Garden: vườn đá; cát cào thành vòng sóng quanh icon và vài tảng đá, ngoài xa cào thẳng;
+     icon nằm trên gò rêu, hoa anh đào rơi. Tự thiết kế, GPL-3.0. -->
+<link rel="stylesheet" href="mine/theme.css">
+<style>html, body { background: #e8e1cf; }</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="mine/common.js"></script>
+<script>
+const T = 0.62;
+const C = {
+  sand: hex('#ebe4d2'), sandLo: hex('#cfc6b0'), sandHi: hex('#f7f2e6'),
+  moss: hex('#6f8f4e'), mossDark: hex('#4f6e37'), mossLight: hex('#93ad66'), rim: hex('#8a8170'),
+};
+
+// tảng đá giữa cát (cũng tạo vòng sóng), theo hạt giống; tránh xa icon
+let rocks = [], rocksKey = '', zenLoc = null;
+function genRocks() {
+  const key = `${W}x${H}@${seed}@${P.rocks}@${icons.map(i => (i.x | 0) + ',' + (i.y | 0)).join(';')}`;
+  if (key === rocksKey) return rocks;
+  rocksKey = key;
+  const r = mulberry(seed * 31 + 3);
+  rocks = [];
+  const want = Math.round(P.rocks * (W * H) / (1920 * 1080));
+  for (let tries = 0; rocks.length < want && tries < want * 80; tries++) {
+    const x = 80 + r() * (W - 160), y = 80 + r() * (H - 160);
+    const far = (o) => Math.hypot(o.x + o.w / 2 - x, o.y + o.h / 2 - y);
+    if (icons.some(ic => far(ic) < 260) || rocks.some(k => far(k) < 300)) continue;
+    const n = 1 + (r() * 3 | 0), group = [];
+    for (let i = 0; i < n; i++) group.push({ dx: (r() - 0.5) * 50 * (i ? 1 : 0), dy: (r() - 0.5) * 34 * (i ? 1 : 0), s: (i ? 0.45 + r() * 0.35 : 1) * (20 + r() * 16), a: r() * 3 });
+    rocks.push({ x: x - 22, y: y - 18, w: 44, h: 36, group });
+  }
+  return rocks;
+}
+
+// Nền vẽ trên card đồ hoạ mỗi khung (xem mine/common.js): trường quanh icon trộn dần cũ→mới nên đường bờ trượt mượt
+const SHADER = `
+const float T = 0.62;
+uniform vec4 uRocks[8];
+uniform int uNRocks;
+vec3 paint(vec2 p, vec2 dp) {
+  float x = p.x, y = p.y;
+  float sg = u_sigma, gap = u_spacing;
+  float f = fieldAt(p);
+  float n = tex(x / 1.6, y / 1.6);
+  vec3 c;
+  // phần trường do đá tạo ra (đá nằm trên cát, có vòng sóng quanh chân, không mọc rêu)
+  float rockF = 0.0, k2 = 1.0 / (2.0 * sg * sg);
+  for (int i = 0; i < 8; i++) {
+    if (i >= uNRocks) break;
+    vec4 r = uRocks[i];
+    float dx = max(max(r.x - x, 0.0), x - r.x - r.z), dy = max(max(r.y - y, 0.0), y - r.y - r.w);
+    rockF += exp(-(dx * dx + dy * dy) * k2);
+  }
+  float iconF = f - rockF * 1.05;
+  if (iconF > T) {
+    float mm = tex(x / 1.1 + 40.0, y / 1.1 + 9.0);
+    c = mix(vec3(111.0, 143.0, 78.0), vec3(79.0, 110.0, 55.0), ss(0.45, 0.8, mm));
+    c = mix(c, vec3(147.0, 173.0, 102.0), ss(0.5, 0.25, mm) * 0.6);
+    c = mix(c, vec3(138.0, 129.0, 112.0), (1.0 - ss(T, T + 0.05, iconF)) * 0.55);
+  } else {
+    float d = sg * sqrt(-2.0 * log(max(f, 1e-6)));
+    float ringMax = sg * 2.15;
+    float wob = (tex(x / 7.0, y / 7.0) - 0.5) * 2.2;
+    float u = d < ringMax ? d / gap : (y + wob * 2.0) / gap + 0.5;
+    float ph = u - floor(u);
+    float groove = sin(ph * 6.2831853);
+    c = mix(vec3(235.0, 228.0, 210.0), groove > 0.0 ? vec3(247.0, 242.0, 230.0) : vec3(207.0, 198.0, 176.0), abs(groove) * 0.55);
+    float seam = 1.0 - ss(0.0, gap * 0.35, abs(d - ringMax));
+    c = mix(c, vec3(207.0, 198.0, 176.0), seam * 0.6);
+    c = mix(c, vec3(138.0, 129.0, 112.0), ss(T - 0.12, T, iconF) * 0.35);
+  }
+  return c + (hash2(dp, 6.0) - 0.5) * 10.0 + (n - 0.5) * 8.0;
+}
+`;
+
+function decorate(g) {
+  // đá: bóng đổ, thân xám, vệt sáng, rêu bám chân
+  for (const rk of genRocks()) for (const st of rk.group) stone(g, rk.x + rk.w / 2 + st.dx, rk.y + rk.h / 2 + st.dy, st.s, st.a);
+  // vài viên đá nhỏ trên gò rêu (không đè icon)
+  for (let i = 0; i < 40; i++) {
+    const x = rnd() * W, y = rnd() * H;
+    if (fieldAt(x, y) < T + 0.05 || insideIcon(x, y, 6)) continue;
+    stone(g, x, y, 4 + rnd() * 4, rnd() * 3);
+  }
+  // cây phong đỏ ở một góc (nhìn từ trên xuống), chỉ khi góc đó trống
+  const corners = [[W - 30, H - 30], [30, H - 30], [W - 30, 30], [30, 30]];
+  const cn = corners.find(([x, y]) => fieldAt(x, y) < 0.05 && !genRocks().some(k => Math.hypot(k.x - x, k.y - y) < 200));
+  if (cn && P.tree === 1) maple(g, cn[0], cn[1]);
+}
+function stone(g, x, y, r, a) {
+  g.save(); g.translate(x, y); g.rotate(a);
+  g.fillStyle = 'rgba(80,70,50,0.25)'; g.beginPath(); g.ellipse(r * 0.35, r * 0.4, r * 1.25, r * 0.9, 0, 0, 7); g.fill();
+  const gr = g.createRadialGradient(-r * 0.4, -r * 0.4, r * 0.1, 0, 0, r * 1.2);
+  gr.addColorStop(0, '#9a978f'); gr.addColorStop(0.6, '#6f6c66'); gr.addColorStop(1, '#4f4d49');
+  g.fillStyle = gr; g.beginPath();
+  for (let i = 0; i < 9; i++) { const t = i / 9 * Math.PI * 2, rr = r * (0.85 + 0.25 * Math.sin(i * 2.3 + a * 5)); g.lineTo(Math.cos(t) * rr * 1.15, Math.sin(t) * rr * 0.85); }
+  g.closePath(); g.fill();
+  g.fillStyle = 'rgba(110,140,70,0.55)'; g.beginPath(); g.ellipse(r * 0.2, r * 0.55, r * 0.7, r * 0.25, 0, 0, 7); g.fill();
+  g.restore();
+}
+function maple(g, x, y) {
+  g.save(); g.translate(x, y);
+  g.fillStyle = 'rgba(70,50,40,0.2)'; g.beginPath(); g.ellipse(30, 26, 120, 80, 0, 0, 7); g.fill();
+  const r = mulberry(seed * 5 + 1);
+  for (let i = 0; i < 70; i++) {
+    const t = r() * Math.PI * 2, d = Math.sqrt(r()) * 110;
+    g.fillStyle = ['#b23a2c', '#c8503a', '#9a2e25', '#d8694a'][(r() * 4) | 0];
+    g.globalAlpha = 0.85; g.beginPath(); g.arc(Math.cos(t) * d, Math.sin(t) * d * 0.8, 10 + r() * 14, 0, 7); g.fill();
+  }
+  g.restore(); g.globalAlpha = 1;
+}
+
+/* ---- cánh hoa bay theo từng đợt gió, bóng mây trôi, bướm và chuồn chuồn ---- */
+let petals = [], clouds = null, flyers = [];
+function reset() {
+  petals = [];
+  const n = Math.round(P.petals * 90 * (W * H) / (1920 * 1080));
+  for (let i = 0; i < n; i++) petals.push({ x: Math.random() * W, y: Math.random() * H, a: Math.random() * 6.28, va: (Math.random() - 0.5) * 3, s: 3 + Math.random() * 3.5, ph: Math.random() * 6.28, z: 0.5 + Math.random() * 0.7, flip: Math.random() * 6.28 });
+  clouds = makeCloudShadows(Math.round(3 * (W * H) / (1920 * 1080)) + 1, 'rgba(70,60,40,0.13)', 14, 240);
+  flyers = [];
+  for (let i = 0; i < 2; i++) flyers.push({ kind: 'butterfly', x: Math.random() * W, y: Math.random() * H, tx: Math.random() * W, ty: Math.random() * H, ph: Math.random() * 6.28, col: ['#f2b84b', '#7fb5e8'][i % 2] });
+  flyers.push({ kind: 'dragonfly', x: Math.random() * W, y: Math.random() * H, tx: Math.random() * W, ty: Math.random() * H, ph: 0, wait: 0 });
+}
+function step(dt, now) {
+  const t = now / 1000;
+  const wind = 10 + 26 * Math.max(0, Math.sin(t * 0.35));     // gió từng đợt
+  for (const p of petals) {
+    p.y += (14 + 12 * p.z) * dt; p.x += (Math.sin(t * 0.9 + p.ph) * 16 + wind) * p.z * dt; p.a += p.va * dt; p.flip += dt * (2 + p.z * 2);
+    if (p.y > H + 10) { p.y = -10; p.x = Math.random() * W; }
+    if (p.x > W + 10) { p.x = -10; p.y = Math.random() * H; }
+  }
+  if (clouds) clouds.step(dt);
+  for (const f of flyers) {
+    if (f.kind === 'dragonfly' && f.wait > 0) { f.wait -= dt; continue; }
+    const dx = f.tx - f.x, dy = f.ty - f.y, d = Math.hypot(dx, dy);
+    const v = f.kind === 'dragonfly' ? 140 : 35;
+    if (d < 8) { f.tx = Math.random() * W; f.ty = Math.random() * H; if (f.kind === 'dragonfly') f.wait = 0.6 + Math.random() * 1.5; }
+    else { f.x += dx / d * v * dt + (f.kind === 'butterfly' ? Math.sin(t * 3 + f.ph) * 20 * dt : 0); f.y += dy / d * v * dt + (f.kind === 'butterfly' ? Math.cos(t * 2.3 + f.ph) * 20 * dt : 0); f.dir = Math.atan2(dy, dx); }
+  }
+}
+function overlay(g, now) {
+  const t = now / 1000;
+  if (clouds) clouds.draw(g);
+  for (const p of petals) {
+    const fl = Math.abs(Math.cos(p.flip));
+    g.save(); g.translate(p.x, p.y); g.rotate(p.a); g.scale(1, 0.3 + fl * 0.7);
+    g.fillStyle = 'rgba(120,80,90,0.15)'; g.beginPath(); g.ellipse(3, 5, p.s, p.s * 0.55, 0, 0, 7); g.fill();
+    g.fillStyle = fl > 0.5 ? '#f6c6d2' : '#eaa9ba'; g.beginPath(); g.ellipse(0, 0, p.s, p.s * 0.55, 0, 0, 7); g.fill();
+    g.fillStyle = '#fbe3ea'; g.beginPath(); g.ellipse(-p.s * 0.25, -p.s * 0.1, p.s * 0.45, p.s * 0.22, 0, 0, 7); g.fill();
+    g.restore();
+  }
+  for (const f of flyers) {
+    g.save(); g.translate(f.x, f.y);
+    if (f.kind === 'butterfly') {
+      const w = 0.25 + 0.75 * Math.abs(Math.sin(t * 9 + f.ph));
+      g.fillStyle = 'rgba(60,50,30,0.15)'; g.beginPath(); g.ellipse(10, 14, 6 * w, 3, 0, 0, 7); g.fill();
+      g.fillStyle = f.col;
+      g.beginPath(); g.ellipse(-4 * w, -1, 5 * w, 4, -0.4, 0, 7); g.fill();
+      g.beginPath(); g.ellipse(4 * w, -1, 5 * w, 4, 0.4, 0, 7); g.fill();
+      g.fillStyle = '#3a2f25'; g.fillRect(-0.6, -3, 1.2, 6);
+    } else {
+      g.rotate((f.dir || 0) + Math.PI / 2);
+      g.fillStyle = 'rgba(60,50,30,0.15)'; g.fillRect(9, 12, 2, 14);
+      const fl = Math.sin(t * 40) * 0.2;
+      g.fillStyle = 'rgba(200,230,255,0.55)';
+      for (const [y, s2] of [[-2, 1], [2, 0.85]]) { g.beginPath(); g.ellipse(-7 * s2, y, 7 * s2, 1.8, fl, 0, 7); g.fill(); g.beginPath(); g.ellipse(7 * s2, y, 7 * s2, 1.8, -fl, 0, 7); g.fill(); }
+      g.fillStyle = '#2f6f8a'; g.fillRect(-1, -6, 2, 16);
+    }
+    g.restore();
+  }
+}
+
+startTheme({
+  shader: SHADER, uniforms: ['sigma', 'spacing'],
+  defaults: { sigma: 70, warp: 8, spacing: 9, rocks: 3, petals: 0.8, tree: 1 },
+  live: ['petals'],
+  fieldExtra: () => genRocks(),
+  glSetup: (gl, prog) => { zenLoc = { r: gl.getUniformLocation(prog, 'uRocks'), n: gl.getUniformLocation(prog, 'uNRocks') }; },
+  glUniforms: (gl) => {
+    const rk = genRocks().slice(0, 8), a = new Float32Array(32);
+    rk.forEach((k, i) => a.set([k.x, k.y, k.w, k.h], i * 4));
+    gl.uniform4fv(zenLoc.r, a); gl.uniform1i(zenLoc.n, rk.length);
+  },
+  decorate, reset, relayout: () => {}, step, overlay,
+});
+</script>
+<script src="share.js"></script>
+</body>
+</html>

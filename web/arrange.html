@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xếp icon theo hình</title>
+<style>
+  :root { --bg: #f4f1ea; --card: #fff; --ink: #2b2a33; --mute: #7b7886; --line: #e5e0d6; --accent: #3f7d5b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 22px; background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  p.sub { margin: 0 0 16px; color: var(--mute); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 14px; padding: 14px 8px; transition: transform .08s, box-shadow .15s; }
+  button:hover { box-shadow: 0 4px 14px #0001; transform: translateY(-1px); }
+  button:disabled { opacity: .5; cursor: default; transform: none; box-shadow: none; }
+  .shape { font-size: 15px; font-weight: 700; }
+  .shape i { display: block; font-style: normal; font-size: 34px; line-height: 1.2; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-top: 14px; }
+  .card h2 { margin: 0 0 8px; font-size: 15px; }
+  .row { display: flex; gap: 8px; }
+  input[type=text], input:not([type]) { flex: 1; min-width: 0; font: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fff; color: var(--ink); text-transform: uppercase; }
+  .go { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; padding: 10px 16px; }
+  .restore { width: 100%; margin-top: 14px; padding: 12px; }
+  #msg { margin-top: 14px; min-height: 22px; padding: 10px 12px; border-radius: 10px; display: none; }
+  #msg.ok { display: block; background: #e5f3ea; color: #1f5a3a; }
+  #msg.err { display: block; background: #fdeaea; color: #8a2a2a; }
+  .note { margin-top: 14px; color: var(--mute); font-size: 12.5px; }
+</style>
+</head>
+<body>
+  <h1>Xếp icon theo hình</h1>
+  <p class="sub">Chọn một hình, Shorepaper sẽ tự sắp các icon trên desktop thành hình đó. Đất liền mọc quanh icon nên hình hiện lên ngay trên hình nền.</p>
+
+  <div class="grid" id="shapes">
+    <button class="shape" data-shape="heart"><i>♥</i>Trái tim</button>
+    <button class="shape" data-shape="x"><i>✕</i>Dấu X</button>
+    <button class="shape" data-shape="star"><i>★</i>Ngôi sao</button>
+    <button class="shape" data-shape="circle"><i>○</i>Hình tròn</button>
+  </div>
+
+  <div class="card">
+    <h2>Xếp thành chữ hoặc số</h2>
+    <div class="row">
+      <input id="text" maxlength="12" placeholder="Ví dụ: 2026, LOVE, A" autocomplete="off">
+      <button class="go" id="goText">Xếp</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Tuỳ chỉnh</h2>
+    <label style="display:block">Cỡ hình: <b id="vSize">84</b>%
+      <input type="range" id="size" min="40" max="95" value="84" style="width:100%">
+    </label>
+    <label style="display:block;margin-top:10px">Độ dày dải đất: <b id="vThick">42</b>
+      <input type="range" id="thick" min="10" max="90" value="42" style="width:100%">
+    </label>
+    <p class="note" style="margin:6px 0 0">Cỡ hình áp dụng ở lần xếp tiếp theo. Độ dày dải đất đổi ngay khi kéo (sau khi đã xếp một hình).</p>
+  </div>
+
+  <div class="card">
+    <h2>Màn hình phụ <span id="dispInfo" style="font-weight:400;color:var(--mute);font-size:12.5px"></span></h2>
+    <label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="secOn"> Vẽ hình trên màn phụ</label>
+    <div id="secBox" style="margin-top:10px;display:none">
+      <select id="secShape" style="width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff">
+        <option value="same">Giống màn chính</option>
+        <option value="heart">Trái tim</option><option value="x">Dấu X</option><option value="star">Ngôi sao</option><option value="circle">Hình tròn</option><option value="text">Chữ hoặc số</option>
+      </select>
+      <input id="secText" maxlength="12" placeholder="Chữ hoặc số cho màn phụ" style="display:none;width:100%;margin-top:8px">
+      <label style="display:block;margin-top:10px">Độ dày dải đất màn phụ: <b id="vThick2">42</b>
+        <input type="range" id="thick2" min="10" max="90" value="42" style="width:100%"></label>
+    </div>
+    <p class="note" style="margin:8px 0 0">Tắt: chỉ màn chính có hình, màn phụ vẫn mọc đất quanh icon như bình thường. Hình của màn phụ tự bật khi cắm màn thứ hai và tự bỏ khi rút ra.</p>
+  </div>
+
+  <button class="restore" id="off" style="margin-top:10px">Tắt hình (giữ nguyên icon)</button>
+  <button class="restore" id="restore">↩ Trả icon về chỗ cũ</button>
+  <div id="msg"></div>
+  <p class="note">App lưu vị trí icon trước lần xếp đầu tiên để trả về được. Nếu desktop bật "Tự động sắp xếp icon" thì cần tắt đi trước. Icon của màn hình phụ cũng được dồn về màn hình chính.</p>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const send = (o) => window.chrome.webview.postMessage(JSON.stringify(o));
+function busy(v) { document.querySelectorAll('button').forEach((b) => (b.disabled = v)); }
+function show(ok, text) { const m = $('msg'); m.className = ok ? 'ok' : 'err'; m.textContent = text; }
+let thickTouched = false;
+const opts = () => ({ size: Number($('size').value), sigma: thickTouched ? Number($('thick').value) : undefined });
+$('size').addEventListener('input', () => { $('vSize').textContent = $('size').value; });
+$('thick').addEventListener('input', () => { thickTouched = true; $('vThick').textContent = $('thick').value; send({ t: 'thickness', v: Number($('thick').value) }); });
+$('shapes').addEventListener('click', (e) => { const b = e.target.closest('[data-shape]'); if (b) { show(true, 'Đang xếp icon…'); send({ t: 'arrange', shape: b.dataset.shape, ...opts() }); } });
+$('goText').addEventListener('click', () => { const v = $('text').value.trim(); if (!v) return show(false, 'Hãy nhập chữ hoặc số muốn xếp.'); show(true, 'Đang xếp icon…'); send({ t: 'arrange', shape: 'text', text: v, ...opts() }); });
+$('text').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('goText').click(); });
+$('restore').addEventListener('click', () => { show(true, 'Đang trả icon…'); send({ t: 'restore' }); });
+const secSend = () => {
+  const sh = $('secShape').value;
+  $('secText').style.display = sh === 'text' ? 'block' : 'none';
+  $('secBox').style.display = $('secOn').checked ? 'block' : 'none';
+  send({ t: 'second', on: $('secOn').checked, same: sh === 'same', shape: sh === 'same' ? undefined : sh, text: $('secText').value });
+};
+$('secOn').addEventListener('change', secSend);
+$('secShape').addEventListener('change', secSend);
+$('secText').addEventListener('change', secSend);
+$('thick2').addEventListener('input', () => { $('vThick2').textContent = $('thick2').value; send({ t: 'thickness', which: 'second', v: Number($('thick2').value) }); });
+$('off').addEventListener('click', () => { show(true, 'Đang tắt hình…'); send({ t: 'off' }); });
+function applyState(m) {
+  const s = m.plan.second;
+  $('dispInfo').textContent = '· đang có ' + m.displays + ' màn hình';
+  $('secOn').checked = !!s.on;
+  $('secShape').value = s.same ? 'same' : s.shape;
+  $('secText').value = s.text || '';
+  $('secText').style.display = !s.same && s.shape === 'text' ? 'block' : 'none';
+  $('secBox').style.display = s.on ? 'block' : 'none';
+  if (s.sigma) { $('thick2').value = s.sigma; $('vThick2').textContent = s.sigma; }
+}
+send({ t: 'hello' });
+window.chrome.webview.addEventListener('message', (e) => {
+  let m; try { m = JSON.parse(e.data); } catch { return; }
+  if (m.t === 'busy') busy(m.v);
+  if (m.t === 'result') show(m.ok, m.msg);
+  if (m.t === 'state') applyState(m);
+});
+</script>
+</body>
+</html>

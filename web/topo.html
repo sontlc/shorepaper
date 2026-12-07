@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorepaper · Topo</title>
+<!-- Shorepaper · Topo: bản đồ địa hình hiện đại; icon là các đỉnh núi, quanh là đường đồng mức, bóng đổ địa hình,
+     hồ ở vùng trũng, mây trôi và một chiếc máy bay nhỏ bay qua. Tự thiết kế, GPL-3.0. -->
+<link rel="stylesheet" href="mine/theme.css">
+<style>html, body { background: #dfe8cf; }</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="mine/common.js"></script>
+<script>
+const SHADER = `
+float hgt(vec2 p) {
+  // độ cao: trường quanh icon (núi) + đồi nhấp nhô xa icon
+  float f = fieldAt(p);
+  return f * 0.85 + tex(p.x / 7.0, p.y / 7.0) * 0.32 + tex(p.x / 2.4 + 50.0, p.y / 2.4) * 0.08 - 0.06;
+}
+vec3 paint(vec2 p, vec2 dp) {
+  float h = hgt(p);
+  float stp = u_lines;
+  // bóng đổ địa hình: ánh sáng từ phía trên trái
+  float hx = hgt(p + vec2(2.0, 0.0)) - hgt(p - vec2(2.0, 0.0)), hy = hgt(p + vec2(0.0, 2.0)) - hgt(p - vec2(0.0, 2.0));
+  float shade = clamp(0.5 - (hx + hy) * 6.0, 0.0, 1.0);
+  vec3 c;
+  float sea = 0.16;
+  if (h < sea) {
+    float dd = (sea - h) / sea;
+    c = mix(vec3(178.0, 214.0, 228.0), vec3(120.0, 170.0, 205.0), ss(0.0, 1.0, dd));
+    float wl = fract(h / (stp * 0.6));
+    c = mix(c, vec3(95.0, 150.0, 190.0), (1.0 - ss(0.0, 0.06, min(wl, 1.0 - wl))) * 0.35);
+    c = mix(c, vec3(230.0, 240.0, 235.0), (1.0 - ss(0.0, 0.008, sea - h)) * 0.9);
+  } else {
+    // dải màu theo độ cao: đồng cỏ → rừng → đồi vàng → đá → tuyết
+    float e = h - sea;
+    c = mix(vec3(212.0, 228.0, 182.0), vec3(176.0, 206.0, 150.0), ss(0.0, 0.15, e));
+    c = mix(c, vec3(226.0, 214.0, 158.0), ss(0.18, 0.4, e));
+    c = mix(c, vec3(200.0, 170.0, 130.0), ss(0.45, 0.75, e));
+    c = mix(c, vec3(246.0, 244.0, 238.0), ss(0.85, 1.05, e));
+    c *= 0.82 + shade * 0.32;
+    // đường đồng mức: mảnh mỗi bậc, đậm mỗi 5 bậc
+    float k = e / stp, fr = fract(k), dist = min(fr, 1.0 - fr) * stp;
+    float px = fwidth(e) * 0.9 + 1e-5;
+    float line = 1.0 - ss(px * 0.6, px * 1.6, dist);
+    bool major = mod(floor(k + 0.5), 5.0) < 0.5;
+    c = mix(c, vec3(150.0, 112.0, 72.0), line * (major ? 0.75 : 0.4));
+  }
+  // lưới toạ độ mờ
+  vec2 gq = abs(fract(p / 160.0) - 0.5);
+  float grid = 1.0 - ss(0.0, 0.004, min(0.5 - gq.x, 0.5 - gq.y));
+  c = mix(c, vec3(110.0, 130.0, 150.0), grid * 0.25);
+  return c + (hash2(dp, 9.0) - 0.5) * 4.0;
+}
+`;
+
+// đỉnh núi: tam giác nhỏ và tên đỉnh (chữ mờ), đánh dấu ngay cạnh icon
+function decorate(g) {
+  g.font = '600 9px ui-sans-serif, system-ui';
+  const names = ['Pu Ta Leng', 'Ky Quan San', 'Bach Moc', 'Ta Xua', 'Lang Biang', 'Chu Yang Sin', 'Ngoc Linh', 'Phu Luong', 'Tay Con Linh', 'Pu Si Lung'];
+  icons.forEach((ic, i) => {
+    const x = ic.x + ic.w + 4, y = ic.y + 10;
+    if (x > W - 70) return;
+    g.fillStyle = 'rgba(120,80,50,0.85)'; g.beginPath(); g.moveTo(x, y + 6); g.lineTo(x + 4, y - 1); g.lineTo(x + 8, y + 6); g.fill();
+    g.fillStyle = 'rgba(90,70,50,0.7)'; g.fillText(names[i % names.length], x + 11, y + 6);
+    g.fillStyle = 'rgba(90,70,50,0.5)'; g.fillText((1800 + ((i * 397) % 1300)) + ' m', x + 11, y + 16);
+  });
+}
+
+/* ---- mây trôi có bóng, máy bay nhỏ kéo vệt khói, đường mòn nhấp nháy ---- */
+let clouds = null, cloudTops = [], plane = null, nextPlane = 0;
+function reset() {
+  clouds = makeCloudShadows(Math.round(3 * (W * H) / (1920 * 1080)) + 1, 'rgba(40,60,70,0.16)', 14, 220);
+  cloudTops = Array.from({ length: Math.round(P.clouds * 5 * (W * H) / (1920 * 1080)) }, () => ({ x: Math.random() * W, y: Math.random() * H, s: 110 + Math.random() * 110, v: 10 + Math.random() * 8, ph: Math.random() * 6 }));
+  plane = null; nextPlane = performance.now() + 4000;
+}
+function step(dt, now) {
+  if (clouds) clouds.step(dt);
+  for (const c of cloudTops) { c.x += c.v * dt; if (c.x - c.s * 2 > W) { c.x = -c.s * 2; c.y = Math.random() * H; } }
+  if (!plane && now > nextPlane && P.plane === 1) {
+    const fromLeft = Math.random() < 0.5;
+    plane = { x: fromLeft ? -30 : W + 30, y: H * (0.15 + Math.random() * 0.7), vx: (fromLeft ? 1 : -1) * 70, vy: (Math.random() - 0.5) * 18, trail: [] };
+  }
+  if (plane) {
+    plane.x += plane.vx * dt; plane.y += plane.vy * dt;
+    plane.trail.push([plane.x, plane.y, now]); while (plane.trail.length && now - plane.trail[0][2] > 9000) plane.trail.shift();
+    if (plane.x < -60 || plane.x > W + 60) { plane = null; nextPlane = now + 15000 + Math.random() * 20000; }
+  }
+}
+function overlay(g, now) {
+  const t = now / 1000;
+  if (clouds) clouds.draw(g);
+  for (const c of cloudTops) {
+    const sp = softSprite('rgba(255,255,255,0.95)');
+    for (let i = 0; i < 4; i++) { const ox = Math.cos(i * 1.7 + c.ph) * c.s * 0.5, oy = Math.sin(i * 2.3 + c.ph) * c.s * 0.18, s = c.s * (0.7 + 0.3 * Math.sin(t * 0.3 + i)); g.drawImage(sp, c.x + ox - s / 2, c.y + oy - s / 3, s, s * 0.66); }
+  }
+  if (plane) {
+    g.strokeStyle = 'rgba(255,255,255,0.7)'; g.lineWidth = 1.4; g.beginPath();
+    plane.trail.forEach(([x, y, t0], i) => { i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
+    const a = Math.atan2(plane.vy, plane.vx);
+    for (const [ox, oy, col] of [[22, 26, 'rgba(40,60,70,0.25)'], [0, 0, '#f4f4f4']]) {
+      g.save(); g.translate(plane.x + ox, plane.y + oy); g.rotate(a); g.fillStyle = col;
+      g.beginPath(); g.moveTo(8, 0); g.lineTo(-6, -1.5); g.lineTo(-6, 1.5); g.fill();
+      g.fillRect(-1, -7, 3, 14); g.fillRect(-6, -3, 2, 6); g.restore();
+    }
+  }
+}
+
+startTheme({
+  shader: SHADER, uniforms: ['lines'], animated: false,
+  defaults: { sigma: 110, warp: 30, lines: 0.06, clouds: 1, plane: 1 },
+  live: ['clouds', 'plane'],
+  decorate, reset, relayout: () => {}, step, overlay,
+});
+</script>
+<script src="share.js"></script>
+</body>
+</html>

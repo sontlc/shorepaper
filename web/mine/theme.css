@@ -1,0 +1,9 @@
+html, body { margin: 0; height: 100%; overflow: hidden; }
+#art { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+#ghosts { position: fixed; inset: 0; pointer-events: none; display: none; }
+body.preview #ghosts, #ghosts.demo { display: block; }
+body:not(.wall) #ghosts { display: block; }
+.ghost { position: absolute; }
+.ghost i { position: absolute; left: 50%; top: 4px; width: 48px; height: 48px; margin-left: -24px; border-radius: 9px;
+  background: rgba(255,255,255,.88); box-shadow: 3px 6px 8px rgba(40,60,90,.28); }
+.ghost b { position: absolute; left: 14%; right: 14%; top: 60px; height: 10px; border-radius: 5px; background: rgba(255,255,255,.75); }

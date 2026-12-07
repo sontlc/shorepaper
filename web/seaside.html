@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorepaper · Seaside</title>
+<!-- Shorepaper · Seaside: nửa trên là biển, nửa dưới là bãi cát; sóng vỗ lên bờ rồi rút, cát ướt sẫm lại.
+     Icon ở phía biển nổi thành bãi cát nhỏ, icon ở phía cát thì bờ lồi ra ôm lấy. Ô dù, khăn tắm, cua, hải âu, thuyền buồm. Tự thiết kế, GPL-3.0. -->
+<link rel="stylesheet" href="mine/theme.css">
+<style>html, body { background: #e9d6a8; }</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="mine/common.js"></script>
+<script>
+const T = 0.45;
+// độ "đất" tại một điểm: dương là cát, âm là biển (dùng chung cho JS và shader)
+// Đường bờ cố định (theo Shoreline height). Icon trên cát: mọc cây dừa hoặc dựng ô dù có ghế nằm cạnh icon.
+// Icon dưới biển: nổi lên một cồn cát nhỏ. Hai trường hợp trộn mềm ở sát mép bờ.
+const sm = (a, b, k) => { const m = Math.max(a, b); return m + Math.log(Math.exp((a - m) * k) + Math.exp((b - m) * k)) / k; };
+function landAt(x, y) {
+  const a = (y - H * P.shore - (tex(x / 9, 3) - 0.5) * 90) / 70, b = (fieldAt(x, y) - T) * 7;
+  const w = smoothstep(-0.6, 0.6, a);
+  return sm(a, b, 3) * (1 - w) + a * w;          // trên cát: icon không đổi địa hình (có cây dừa / ô dù thay vào)
+}
+const SHADER = `
+const float T = 0.45;
+float smx(float a, float b) { float m = max(a, b); return m + log(exp((a - m) * 3.0) + exp((b - m) * 3.0)) / 3.0; }
+float land(vec2 p) {
+  float a = (p.y - uH * u_shore - (tex(p.x / 9.0, 3.0) - 0.5) * 90.0) / 70.0, b = (fieldAt(p) - T) * 7.0;
+  float w = ss(-0.6, 0.6, a);
+  return mix(smx(a, b), a, w);
+}
+vec3 paint(vec2 p, vec2 dp) {
+  float x = p.x, y = p.y, t = uT * u_waves;
+  float v = land(p) + (tex(x / 2.5, y / 2.5) - 0.5) * 0.05;
+  // sóng tràn lên rồi rút: mép nước dao động theo thời gian, lệch pha dọc bờ
+  float swash = 0.16 + 0.13 * sin(t * 0.7 + tex(x / 12.0, 9.0) * 6.0) + 0.04 * sin(t * 1.9 + x * 0.01);
+  vec3 c;
+  if (v > swash) {
+    // cát: khô ở trên cao, sẫm dần khi gần mép nước (cát ướt vừa bị sóng liếm)
+    float n = tex(x / 1.6, y / 1.6);
+    c = mix(vec3(240.0, 222.0, 178.0), vec3(226.0, 204.0, 158.0), ss(0.3, 0.8, n));
+    c *= 0.96 + 0.04 * sin(x * 0.05 + y * 0.31 + tex(x / 5.0, y / 5.0) * 6.0);    // gợn gió trên cát
+    float wet = 1.0 - ss(swash, 0.5, v);
+    c = mix(c, vec3(196.0, 172.0, 128.0), wet * 0.7);
+    float glint = ss(0.92, 1.0, tex(x / 0.4, y / 0.4)) * wet;
+    c += vec3(40.0) * glint;
+  } else {
+    // nước: trong vắt sát bờ (thấy cát bên dưới), xanh ngọc rồi xanh thẫm ra xa
+    float sandSide = ss(-0.6, 0.6, (p.y - uH * u_shore - (tex(p.x / 9.0, 3.0) - 0.5) * 90.0) / 70.0);
+    float d = min(clamp((swash - v) / 2.6, 0.0, 1.0), mix(1.0, 0.14, sandSide));   // vũng trên cát luôn nông
+    c = mix(vec3(214.0, 222.0, 196.0), vec3(96.0, 200.0, 200.0), ss(0.0, 0.08, d));
+    c = mix(c, vec3(38.0, 150.0, 186.0), ss(0.08, 0.45, d));
+    c = mix(c, vec3(22.0, 92.0, 146.0), ss(0.45, 1.0, d));
+    // vệt sáng dưới đáy nước nông
+    float caus = abs(sin(tex(x / 2.0 + t * 0.3, y / 2.0) * 16.0 + tex(x / 1.2, y / 1.2 - t * 0.2) * 7.0));
+    c += vec3(60.0, 70.0, 50.0) * ss(0.88, 1.0, caus) * (1.0 - ss(0.0, 0.25, d)) * 0.6;
+    // các con sóng chạy song song bờ tiến vào
+    float wave = fract((swash - v) * 1.4 + t * 0.25 + tex(x / 14.0, 1.0) * 0.6);
+    float crest = ss(0.0, 0.05, wave) * (1.0 - ss(0.05, 0.22, wave));
+    c = mix(c, vec3(236.0, 248.0, 250.0), crest * (0.45 * (1.0 - ss(0.1, 0.45, d))) * ss(0.03, 0.12, d) * (1.0 - sandSide));
+    // bọt trắng ở mép sóng
+    float foam = 1.0 - ss(0.0, 0.07, swash - v);
+    foam *= 0.6 + 0.4 * tex(x / 0.8 + t * 0.6, y / 0.8);
+    c = mix(c, vec3(250.0, 252.0, 250.0), foam);
+    c = mix(c, vec3(250.0, 252.0, 250.0), ss(0.9, 1.0, tex(x / 0.5 + t * 0.4, y / 0.5)) * ss(0.2, 0.6, d) * 0.25);
+  }
+  return c + (hash2(dp, 50.0) - 0.5) * 5.0;
+}
+`;
+
+// đồ trên bãi cát: ô dù, khăn tắm, xô xẻng, vỏ sò, sao biển (không đè icon)
+function decorate(g) {
+  // icon nằm trên cát: cây dừa hoặc ô dù thư giãn (xen kẽ theo vị trí icon)
+  for (const ic of icons) {
+    const cx = ic.x + ic.w / 2, cy = ic.y + ic.h / 2;
+    if (landAt(cx, cy) < 0.4) continue;
+    const pick = hash2(Math.round(ic.x / 10), Math.round(ic.y / 10), 61) < 0.5;
+    if (pick) palm(g, cx + ic.w * 0.42, cy + ic.h * 0.2, 1.4 + hash2(ic.x | 0, ic.y | 0, 62) * 0.5);
+    else lounge(g, cx + ic.w * 0.45, cy + ic.h * 0.25);
+  }
+  const cols = [['#e74c3c', '#fff'], ['#2e86de', '#fff'], ['#f1c40f', '#e67e22'], ['#16a085', '#f6e7c1'], ['#8e44ad', '#fff']];
+  let um = 0;
+  for (let i = 0; i < 260; i++) {
+    const x = rnd() * W, y = rnd() * H, v = landAt(x, y);
+    if (v < 0.9 || insideIcon(x, y, 14)) continue;
+    const k = rnd();
+    if (k < 0.12 && um < P.umbrellas) {
+      um++;
+      const [a, b] = cols[(rnd() * cols.length) | 0];
+      g.fillStyle = 'rgba(120,90,40,0.25)'; g.beginPath(); g.ellipse(x + 10, y + 8, 18, 10, 0.3, 0, 7); g.fill();
+      g.fillStyle = rnd() < 0.5 ? '#f6f1e7' : '#9fd3e6'; g.save(); g.translate(x + 4, y + 18); g.rotate(rnd() - 0.5); g.fillRect(-6, -11, 12, 22); g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(-6, -11, 12, 3); g.restore();
+      for (let s = 0; s < 8; s++) { g.fillStyle = s % 2 ? a : b; g.beginPath(); g.moveTo(x, y); g.arc(x, y, 15, s / 8 * 6.283, (s + 1) / 8 * 6.283); g.fill(); }
+      g.fillStyle = '#333'; g.beginPath(); g.arc(x, y, 1.5, 0, 7); g.fill();
+    } else if (k < 0.3) {
+      g.fillStyle = ['#f7f2ea', '#f3c6a5', '#e9d3c0'][(rnd() * 3) | 0]; g.beginPath(); g.ellipse(x, y, 3, 2.2, rnd() * 3, 0, 7); g.fill();   // vỏ sò
+    } else if (k < 0.36) {
+      g.fillStyle = '#e8743b'; g.save(); g.translate(x, y); g.rotate(rnd()); g.beginPath();                                          // sao biển
+      for (let s = 0; s < 10; s++) { const r = s % 2 ? 2 : 5; g.lineTo(Math.cos(s / 10 * 6.283) * r, Math.sin(s / 10 * 6.283) * r); }
+      g.fill(); g.restore();
+    } else if (k < 0.4) {
+      g.fillStyle = '#e74c3c'; g.fillRect(x, y, 6, 6); g.fillStyle = '#c0392b'; g.fillRect(x, y, 6, 1.5);                         // xô nhỏ
+    }
+  }
+}
+
+function palm(g, x, y, k) {
+  // bóng tán dừa đổ xuống cát về phía phải dưới
+  g.save(); g.translate(x + 26 * k, y + 18 * k); g.fillStyle = 'rgba(120,90,40,0.28)';
+  for (let i = 0; i < 9; i++) { g.rotate(Math.PI * 2 / 9); g.beginPath(); g.ellipse(14 * k, 0, 15 * k, 3.5 * k, 0, 0, 7); g.fill(); }
+  g.restore();
+  // thân cong
+  g.strokeStyle = '#8a6a3c'; g.lineWidth = 3.2 * k; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(x + 14 * k, y + 18 * k); g.quadraticCurveTo(x + 10 * k, y + 6 * k, x, y); g.stroke();
+  g.save(); g.translate(x, y);
+  for (let i = 0; i < 9; i++) {
+    g.rotate(Math.PI * 2 / 9);
+    g.fillStyle = i % 2 ? '#3f8f3a' : '#57a845';
+    g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(9 * k, -6 * k, 22 * k, 2 * k); g.quadraticCurveTo(10 * k, 3 * k, 0, 0); g.fill();
+    g.strokeStyle = 'rgba(30,70,25,0.6)'; g.lineWidth = 0.7 * k; g.beginPath(); g.moveTo(1, 0); g.quadraticCurveTo(10 * k, -2 * k, 21 * k, 2 * k); g.stroke();
+  }
+  g.fillStyle = '#6b4a22'; for (const [ox, oy] of [[-2, 1], [2, 2], [0, -2]]) { g.beginPath(); g.arc(ox * k, oy * k, 2.2 * k, 0, 7); g.fill(); }   // trái dừa
+  g.restore();
+}
+function lounge(g, x, y) {
+  // hai ghế nằm + ô dù lớn sọc + khăn tắm
+  for (const dx of [-14, 8]) {
+    g.fillStyle = 'rgba(120,90,40,0.25)'; g.fillRect(x + dx + 3, y + 4, 11, 26);
+    g.fillStyle = '#f7f4ee'; g.fillRect(x + dx, y, 11, 26);
+    g.fillStyle = '#5dade2'; for (let i = 0; i < 26; i += 4) g.fillRect(x + dx, y + i, 11, 2);
+    g.fillStyle = '#e9e4da'; g.fillRect(x + dx, y, 11, 7);
+  }
+  g.fillStyle = 'rgba(120,90,40,0.3)'; g.beginPath(); g.ellipse(x + 12, y + 10, 30, 17, 0.3, 0, 7); g.fill();
+  const cols = ['#e74c3c', '#ffffff'];
+  for (let s = 0; s < 10; s++) { g.fillStyle = cols[s % 2]; g.beginPath(); g.moveTo(x, y - 6); g.arc(x, y - 6, 24, s / 10 * 6.283, (s + 1) / 10 * 6.283); g.fill(); }
+  g.strokeStyle = 'rgba(0,0,0,0.15)'; g.lineWidth = 1; g.beginPath(); g.arc(x, y - 6, 24, 0, 7); g.stroke();
+  g.fillStyle = '#333'; g.beginPath(); g.arc(x, y - 6, 2, 0, 7); g.fill();
+}
+
+/* ---- hải âu, thuyền buồm, cua bò ngang, vết chân trên cát ---- */
+let gulls = [], boats = [], crabs = [];
+function seaPoint(margin) { for (let i = 0; i < 60; i++) { const x = Math.random() * W, y = Math.random() * H * P.shore * 0.8; if (landAt(x, y) < -margin) return [x, y]; } return null; }
+function reset() {
+  const area = (W * H) / (1920 * 1080);
+  gulls = Array.from({ length: Math.round(5 * P.life * area) }, () => ({ cx: Math.random() * W, cy: Math.random() * H * 0.6, r: 40 + Math.random() * 80, a: Math.random() * 6.28, v: (Math.random() < 0.5 ? -1 : 1) * (0.3 + Math.random() * 0.3), ph: Math.random() * 6, drift: (Math.random() - 0.5) * 12 }));
+  boats = [];
+  for (let i = 0; i < Math.round(3 * P.life * area); i++) { const pt = seaPoint(1.2); if (pt) boats.push({ x: pt[0], y: pt[1], v: (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 6), tv: 0, col: ['#ffffff', '#ffd6a5', '#ffadad'][i % 3] }); }
+  relayout();
+}
+function relayout() {
+  crabs = [];
+  for (let i = 0; i < 80 && crabs.length < Math.round(3 * P.life); i++) {
+    const x = Math.random() * W, y = Math.random() * H, v = landAt(x, y);
+    if (v > 0.3 && v < 1.2) crabs.push({ x, y, dir: Math.random() < 0.5 ? -1 : 1, sp: 0, wait: Math.random() * 3 });
+  }
+}
+function step(dt, now) {
+  const t = now / 1000;
+  for (const g of gulls) { g.a += g.v * dt; g.cx += g.drift * dt; if (g.cx < -150) g.cx = W + 150; if (g.cx > W + 150) g.cx = -150; }
+  for (const b of boats) {
+    b.tv = b.tv || b.v;
+    const ahead = b.x + Math.sign(b.tv) * 40;
+    if (landAt(ahead, b.y) > -0.8 || ahead < -30 || ahead > W + 30 || b.y > H * P.shore - 40) b.tv = -b.tv;
+    b.v = approach(b.v, b.tv, 0.6, dt); b.x += b.v * dt;
+  }
+  for (const c of crabs) {
+    // cua: chạy ngang vài bước rồi đứng im, không xuống nước sâu, không lên quá cao
+    if (c.wait > 0) { c.wait -= dt; c.sp = approach(c.sp, 0, 6, dt); if (c.wait <= 0) c.dir = Math.random() < 0.5 ? -1 : 1; }
+    else { c.sp = approach(c.sp, 26, 5, dt); if (Math.random() < dt * 0.7) c.wait = 1 + Math.random() * 3; }
+    const nx = c.x + c.dir * c.sp * dt, v = landAt(nx, c.y);
+    if (v < 0.25 || v > 1.4 || nx < 0 || nx > W) { c.dir = -c.dir; c.wait = 0.5; } else c.x = nx;
+  }
+}
+function overlay(g, now) {
+  const t = now / 1000;
+  for (const b of boats) {
+    const s = Math.sign(b.tv || b.v), bob = Math.sin(t * 1.4 + b.x * 0.02) * 1.2;
+    g.fillStyle = 'rgba(10,50,80,0.25)'; g.beginPath(); g.ellipse(b.x + 6, b.y + 10, 16, 4, 0, 0, 7); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(b.x - s * 14, b.y + 6); g.lineTo(b.x - s * 34, b.y + 7); g.stroke();
+    g.fillStyle = '#7a4a22'; g.beginPath(); g.moveTo(b.x - 12, b.y + 3 + bob); g.lineTo(b.x + 12, b.y + 3 + bob); g.lineTo(b.x + 8, b.y + 8 + bob); g.lineTo(b.x - 8, b.y + 8 + bob); g.fill();
+    g.fillStyle = b.col; g.beginPath(); g.moveTo(b.x, b.y - 16 + bob); g.lineTo(b.x + s * 10, b.y + 1 + bob); g.lineTo(b.x, b.y + 1 + bob); g.fill();
+  }
+  for (const c of crabs) {
+    const leg = Math.sin(t * 20) * (c.sp > 3 ? 1.5 : 0);
+    g.fillStyle = 'rgba(120,80,40,0.25)'; g.beginPath(); g.ellipse(c.x + 2, c.y + 2, 5, 2.5, 0, 0, 7); g.fill();
+    g.strokeStyle = '#c0392b'; g.lineWidth = 1;
+    for (const s of [-1, 1]) for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(c.x + s * 2, c.y + k - 1); g.lineTo(c.x + s * 6, c.y + k * 2 - 2 + (k % 2 ? leg : -leg)); g.stroke(); }
+    g.fillStyle = '#e74c3c'; g.beginPath(); g.ellipse(c.x, c.y, 4, 3, 0, 0, 7); g.fill();
+    g.fillStyle = '#111'; g.fillRect(c.x - 2, c.y - 3, 1, 1); g.fillRect(c.x + 1, c.y - 3, 1, 1);
+  }
+  for (const gl of gulls) {
+    const x = gl.cx + Math.cos(gl.a) * gl.r, y = gl.cy + Math.sin(gl.a) * gl.r * 0.6, flap = Math.sin(t * 5 + gl.ph);
+    const ang = gl.a + (gl.v > 0 ? Math.PI / 2 : -Math.PI / 2);
+    for (const [ox, oy, col] of [[22, 26, 'rgba(30,60,80,0.2)'], [0, 0, '#ffffff']]) {
+      g.save(); g.translate(x + ox, y + oy); g.rotate(ang); g.fillStyle = col; g.beginPath();
+      g.moveTo(0, -3); g.quadraticCurveTo(-7, -4 - flap * 4, -13, 1 + flap * 3); g.quadraticCurveTo(-6, 0, 0, 2);
+      g.quadraticCurveTo(6, 0, 13, 1 + flap * 3); g.quadraticCurveTo(7, -4 - flap * 4, 0, -3); g.fill();
+      if (col === '#ffffff') { g.fillStyle = '#333'; g.fillRect(-13, 0 + flap * 3, 2, 1.5); g.fillRect(11, 0 + flap * 3, 2, 1.5); }
+      g.restore();
+    }
+  }
+}
+
+startTheme({
+  shader: SHADER, uniforms: ['shore', 'waves'], animated: true,
+  defaults: { sigma: 45, warp: 26, shore: 0.5, waves: 1, umbrellas: 6, life: 1 },
+  live: ['waves', 'life'],
+  decorate, reset, relayout, step, overlay,
+});
+</script>
+<script src="share.js"></script>
+</body>
+</html>

@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorepaper · Circuit</title>
+<!-- Shorepaper · Circuit: bo mạch điện tử; icon nằm trên vùng đồng, nối nhau bằng đường mạch có xung sáng chạy qua,
+     linh kiện và đèn LED nháy. Tự thiết kế, GPL-3.0. -->
+<link rel="stylesheet" href="mine/theme.css">
+<style>html, body { background: #0f4a33; }</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="mine/common.js"></script>
+<script>
+const T = 0.42, G = 12;
+const BOARDS = [
+  { mask: '#0f4a33', mask2: '#0c3f2b', pour: '#17603f', trace: '#2a8a5c', traceHi: '#3aa874', silk: '#e9efe6' },
+  { mask: '#13224d', mask2: '#0f1c42', pour: '#1b2f66', trace: '#2f4f9a', traceHi: '#4569c0', silk: '#e6ecff' },
+  { mask: '#141519', mask2: '#101114', pour: '#1d1f25', trace: '#353944', traceHi: '#4a505e', silk: '#e8e8e8' },
+];
+const GOLD = '#d6ad52', GOLD_DARK = '#9c7a30';
+const board = () => BOARDS[Math.max(0, Math.min(2, P.board | 0))];
+
+/* ---- bố cục: đường mạch giữa các icon, đường mạch ngẫu nhiên, linh kiện ---- */
+let pcb = null;
+function genBoard() {
+  const key = `${W}x${H}@${seed}@${fieldVer}@${P.traces}@${P.parts}`;
+  if (pcb && pcb.key === key) return pcb;
+  const r = mulberry(seed * 23 + 7);
+  const cols = Math.ceil(W / G) + 1, rows = Math.ceil(H / G) + 1;
+  const used = new Uint8Array(cols * rows);
+  const cell = (x, y) => { const i = Math.round(x / G), j = Math.round(y / G); return i < 0 || j < 0 || i >= cols || j >= rows ? -1 : j * cols + i; };
+  const isUsed = (x, y) => { const c = cell(x, y); return c < 0 || used[c] === 1; };
+  const mark = (x, y) => { const c = cell(x, y); if (c >= 0) used[c] = 1; };
+  const markPath = (pts) => { for (let k = 1; k < pts.length; k++) { const [x0, y0] = pts[k - 1], [x1, y1] = pts[k]; const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (G / 2)); for (let s = 0; s <= n; s++) mark(x0 + (x1 - x0) * s / n, y0 + (y1 - y0) * s / n); } };
+  const onPad = (x, y) => fieldAt(x, y) > T - 0.04;
+  const snap = v => Math.round(v / G) * G;
+  const links = [], traces = [], parts = [];
+
+  // 1) nối các icon theo cây khung nhỏ nhất, đường đi kiểu 45 độ
+  const ctr = icons.map(ic => [ic.x + ic.w / 2, ic.y + ic.h / 2]);
+  if (ctr.length > 1) {
+    const inT = new Set([0]);
+    while (inT.size < ctr.length) {
+      let best = null;
+      for (const i of inT) for (let j = 0; j < ctr.length; j++) if (!inT.has(j)) {
+        const d = Math.hypot(ctr[i][0] - ctr[j][0], ctr[i][1] - ctr[j][1]);
+        if (!best || d < best.d) best = { i, j, d };
+      }
+      inT.add(best.j);
+      const edge = (a, b) => {                       // điểm ra khỏi vùng đồng trên đoạn thẳng a→b
+        const n = 80; for (let k = 0; k <= n; k++) { const x = a[0] + (b[0] - a[0]) * k / n, y = a[1] + (b[1] - a[1]) * k / n; if (!onPad(x, y)) return [snap(x), snap(y)]; }
+        return null;
+      };
+      const A = edge(ctr[best.i], ctr[best.j]), B = edge(ctr[best.j], ctr[best.i]);
+      if (!A || !B) continue;
+      const pts = route45(A, B);
+      if (pts.length > 1) { links.push(pts); markPath(pts); }
+    }
+  }
+  // 2) đường mạch ngẫu nhiên: đi theo lưới, rẽ 45 độ, dừng khi chạm vùng đồng, đường khác hoặc mép màn hình
+  const DIRS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+  const want = Math.round(P.traces * W * H / 7000);
+  for (let tries = 0; traces.length < want && tries < want * 6; tries++) {
+    let x = snap(r() * W), y = snap(r() * H);
+    if (isUsed(x, y) || onPad(x, y)) continue;
+    let d = (r() * 4 | 0) * 2;                       // bắt đầu theo hướng ngang/dọc
+    const pts = [[x, y]];
+    let budget = 8 + (r() * 40 | 0), ended = 'via';
+    mark(x, y);
+    while (budget > 0) {
+      const segLen = 2 + (r() * 7 | 0);
+      let k = 0;
+      for (; k < segLen; k++) {
+        const nx = x + DIRS[d][0] * G, ny = y + DIRS[d][1] * G;
+        if (nx < -G || ny < -G || nx > W + G || ny > H + G) { ended = 'edge'; budget = 0; break; }
+        if (onPad(nx, ny)) { x = nx; y = ny; ended = 'pad'; budget = 0; break; }
+        if (isUsed(nx, ny)) { ended = 'via'; budget = 0; break; }
+        x = nx; y = ny; mark(x, y); budget--;
+      }
+      pts.push([x, y]);
+      if (budget <= 0) break;
+      d = (d + (r() < 0.5 ? 1 : 7)) % 8;             // rẽ 45 độ
+      if (d % 2 === 1 && r() < 0.6) { const len = 1 + (r() * 3 | 0); for (let q = 0; q < len; q++) { const nx = x + DIRS[d][0] * G, ny = y + DIRS[d][1] * G; if (isUsed(nx, ny) || onPad(nx, ny)) break; x = nx; y = ny; mark(x, y); } pts.push([x, y]); d = (d + (r() < 0.5 ? 1 : 7)) % 8; }
+    }
+    const clean = pts.filter((p, i) => i === 0 || p[0] !== pts[i - 1][0] || p[1] !== pts[i - 1][1]);
+    if (clean.length > 1) traces.push({ pts: clean, end: ended, w: r() < 0.2 ? 2.6 : 1.6 });
+  }
+  // 3) linh kiện ở chỗ trống
+  const np = Math.round(P.parts * W * H / 30000);
+  const free = (x, y, w, h) => { for (let yy = y - G; yy <= y + h + G; yy += G / 2) for (let xx = x - G; xx <= x + w + G; xx += G / 2) if (isUsed(xx, yy) || onPad(xx, yy)) return false; return true; };
+  const take = (x, y, w, h) => { for (let yy = y; yy <= y + h; yy += G / 2) for (let xx = x; xx <= x + w; xx += G / 2) mark(xx, yy); };
+  let nU = 1, nR = 1, nC = 1, nD = 1;
+  for (let tries = 0; parts.length < np && tries < np * 30; tries++) {
+    const t = r();
+    let w, h, kind;
+    if (t < 0.18) { kind = 'chip'; w = snap(36 + r() * 50); h = snap(24 + r() * 36); }
+    else if (t < 0.55) { kind = 'res'; w = 14; h = 6; }
+    else if (t < 0.82) { kind = 'cap'; w = 10; h = 7; }
+    else { kind = 'led'; w = 8; h = 8; }
+    const rot = kind !== 'chip' && r() < 0.5;
+    if (rot) [w, h] = [h, w];
+    const x = snap(r() * (W - w)), y = snap(r() * (H - h));
+    if (!free(x, y, w, h)) continue;
+    take(x, y, w, h);
+    const label = kind === 'chip' ? 'U' + nU++ : kind === 'res' ? 'R' + nR++ : kind === 'cap' ? 'C' + nC++ : 'D' + nD++;
+    parts.push({ kind, x, y, w, h, rot, label, col: ['#ff3b3b', '#39ff7a', '#3bb4ff', '#ffd23b'][(r() * 4) | 0], ph: r() * 6.28, rate: 0.3 + r() * 1.5 });
+  }
+  // chiều dài tích luỹ để xung sáng chạy dọc đường mạch
+  const all = links.map(pts => ({ pts, main: true })).concat(traces.map(t => ({ pts: t.pts, main: false })));
+  for (const p of all) { p.len = [0]; for (let k = 1; k < p.pts.length; k++) p.len.push(p.len[k - 1] + Math.hypot(p.pts[k][0] - p.pts[k - 1][0], p.pts[k][1] - p.pts[k - 1][1])); }
+  pcb = { key, links, traces, parts, paths: all.filter(p => p.len[p.len.length - 1] > 30) };
+  return pcb;
+}
+// đi từ A tới B: đoạn thẳng theo trục dài, đoạn chéo 45 độ, rồi đoạn thẳng còn lại
+function route45(A, B) {
+  const dx = B[0] - A[0], dy = B[1] - A[1], ax = Math.abs(dx), ay = Math.abs(dy), sx = Math.sign(dx), sy = Math.sign(dy);
+  const pts = [A];
+  if (ax >= ay) { const run = Math.round((ax - ay) / 2 / G) * G; pts.push([A[0] + sx * run, A[1]]); pts.push([A[0] + sx * (run + ay), B[1]]); }
+  else { const run = Math.round((ay - ax) / 2 / G) * G; pts.push([A[0], A[1] + sy * run]); pts.push([B[0], A[1] + sy * (run + ax)]); }
+  pts.push(B);
+  return pts.filter((p, i) => i === 0 || p[0] !== pts[i - 1][0] || p[1] !== pts[i - 1][1]);
+}
+
+// Nền vẽ trên card đồ hoạ mỗi khung (xem mine/common.js): trường quanh icon trộn dần cũ→mới nên đường bờ trượt mượt
+const SHADER = `
+const float T = 0.42;
+vec3 paint(vec2 p, vec2 dp) {
+  float x = p.x, y = p.y;
+  vec3 M = vec3(15.0, 74.0, 51.0), M2 = vec3(12.0, 63.0, 43.0), PO = vec3(23.0, 96.0, 63.0);
+  if (u_board > 1.5) { M = vec3(20.0, 21.0, 25.0); M2 = vec3(16.0, 17.0, 20.0); PO = vec3(29.0, 31.0, 37.0); }
+  else if (u_board > 0.5) { M = vec3(19.0, 34.0, 77.0); M2 = vec3(15.0, 28.0, 66.0); PO = vec3(27.0, 47.0, 102.0); }
+  float f = fieldAt(p) + (tex(x / 3.3, y / 3.3) - 0.5) * 0.05;
+  float weave = (sin(x * 1.9) * sin(y * 1.9) + 1.0) * 0.5;
+  vec3 c = mix(M, M2, tex(x / 2.2, y / 2.2) * 0.7 + weave * 0.15);
+  if (f > T) {
+    c = mix(c, PO, 0.85);
+    if (mod(x + y, 9.0) < 1.1) c = mix(c, M, 0.5);
+    float rim = 1.0 - ss(T + 0.012, T + 0.03, f);
+    c = mix(c, f < T + 0.006 ? vec3(156.0, 122.0, 48.0) : vec3(214.0, 173.0, 82.0), rim);
+  }
+  return c + (hash2(dp, 5.0) - 0.5) * 4.0;
+}
+`;
+
+function decorate(g) {
+  const bd = board(), b = genBoard();
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  const stroke = (pts, w, col) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); };
+  for (const t of b.traces) { stroke(t.pts, t.w + 1.2, 'rgba(0,0,0,0.25)'); stroke(t.pts, t.w, bd.trace); }
+  for (const t of b.traces) { const [x, y] = t.pts[0]; via(g, x, y); if (t.end === 'via') { const [x2, y2] = t.pts[t.pts.length - 1]; via(g, x2, y2); } }
+  for (const pts of b.links) { stroke(pts, 5.5, 'rgba(0,0,0,0.3)'); stroke(pts, 4, bd.traceHi); }
+  for (const pts of b.links) for (const [x, y] of [pts[0], pts[pts.length - 1]]) via(g, x, y, 4);
+  // lỗ bắt vít ở bốn góc
+  for (const [x, y] of [[18, 18], [W - 18, 18], [18, H - 18], [W - 18, H - 18]]) { if (fieldAt(x, y) > T) continue; g.fillStyle = GOLD; g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill(); g.fillStyle = '#05070a'; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); }
+  g.font = '600 6.5px ui-monospace, Menlo, monospace'; g.textBaseline = 'top';
+  for (const p of b.parts) part(g, p, bd);
+}
+function via(g, x, y, r = 2.8) {
+  g.fillStyle = GOLD; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  g.fillStyle = '#0a0c0e'; g.beginPath(); g.arc(x, y, r * 0.45, 0, 7); g.fill();
+}
+function part(g, p, bd) {
+  const { x, y, w, h } = p;
+  g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x + 1.5, y + 2, w, h);
+  if (p.kind === 'chip') {
+    const pins = Math.max(3, Math.floor(w / 6));
+    g.fillStyle = '#b9bcc4';
+    for (let i = 0; i < pins; i++) { const px = x + 3 + i * (w - 6) / (pins - 1) - 1; g.fillRect(px, y - 3, 2, 3.5); g.fillRect(px, y + h - 0.5, 2, 3.5); }
+    g.fillStyle = '#1b1c20'; g.fillRect(x, y, w, h);
+    g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(x, y, w, 1.2);
+    g.fillStyle = '#2b2d33'; g.beginPath(); g.arc(x + 4.5, y + 4.5, 1.8, 0, 7); g.fill();
+    g.fillStyle = 'rgba(200,205,215,0.55)'; g.fillText(p.label, x + 4, y + h / 2 - 3);
+  } else if (p.kind === 'res') {
+    g.fillStyle = GOLD; if (p.rot) { g.fillRect(x, y, w, 3); g.fillRect(x, y + h - 3, w, 3); } else { g.fillRect(x, y, 3, h); g.fillRect(x + w - 3, y, 3, h); }
+    g.fillStyle = '#1c1c1f'; if (p.rot) g.fillRect(x, y + 3, w, h - 6); else g.fillRect(x + 3, y, w - 6, h);
+    g.fillStyle = bd.silk; g.globalAlpha = 0.75; g.fillText(p.label, x + w + 2, y - 1); g.globalAlpha = 1;
+  } else if (p.kind === 'cap') {
+    g.fillStyle = GOLD; if (p.rot) { g.fillRect(x, y, w, 2.5); g.fillRect(x, y + h - 2.5, w, 2.5); } else { g.fillRect(x, y, 2.5, h); g.fillRect(x + w - 2.5, y, 2.5, h); }
+    g.fillStyle = '#b8875a'; if (p.rot) g.fillRect(x, y + 2.5, w, h - 5); else g.fillRect(x + 2.5, y, w - 5, h);
+    g.fillStyle = bd.silk; g.globalAlpha = 0.75; g.fillText(p.label, x + w + 2, y - 1); g.globalAlpha = 1;
+  } else {
+    g.fillStyle = GOLD; g.fillRect(x, y + 2, 2, h - 4); g.fillRect(x + w - 2, y + 2, 2, h - 4);
+    g.fillStyle = '#e8e8e0'; g.fillRect(x + 1.5, y, w - 3, h);
+    g.strokeStyle = bd.silk; g.globalAlpha = 0.6; g.lineWidth = 0.8; g.strokeRect(x - 2, y - 2, w + 4, h + 4); g.globalAlpha = 1;
+  }
+}
+
+/* ---- xung sáng chạy dọc mạch, LED nháy ---- */
+let pulses = [], glowCache = new Map();
+function glow(col) {
+  if (glowCache.has(col)) return glowCache.get(col);
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+  glowCache.set(col, c); return c;
+}
+function pickPath(b) {
+  const mains = b.paths.filter(p => p.main);
+  return mains.length && Math.random() < 0.35 ? mains[(Math.random() * mains.length) | 0] : b.paths[(Math.random() * b.paths.length) | 0];
+}
+function reset() {
+  const b = genBoard();
+  pulses = [];
+  if (!b.paths.length) return;
+  const n = Math.round(P.pulses * Math.min(160, 10 + b.paths.length * 0.35));
+  for (let i = 0; i < n; i++) { const p = pickPath(b); pulses.push({ p, s: Math.random() * p.len[p.len.length - 1], v: 60 + Math.random() * 80, back: Math.random() < 0.5 }); }
+}
+function relayout() {
+  const b = genBoard();
+  if (!b.paths.length) { pulses = []; return; }
+  for (const q of pulses) { q.p = pickPath(b); q.s = Math.random() * q.p.len[q.p.len.length - 1]; q.born = performance.now(); }
+}
+function step(dt) {
+  const b = genBoard();
+  for (const q of pulses) {
+    q.s += q.v * P.speed * dt;
+    const L = q.p.len[q.p.len.length - 1];
+    if (q.s > L) { q.p = pickPath(b); q.s = 0; q.back = Math.random() < 0.5; q.born = performance.now(); }
+  }
+}
+function at(p, s) {
+  const L = p.len;
+  let k = 1; while (k < L.length - 1 && L[k] < s) k++;
+  const t = (s - L[k - 1]) / Math.max(1e-6, L[k] - L[k - 1]);
+  const a = p.pts[k - 1], b = p.pts[k];
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+let rings = [], nextRing = 0;
+function overlay(g, now) {
+  const b = genBoard(), t = now / 1000;
+  // vạch quét chạy dọc bo mạch
+  const sy = ((t * 60) % (H + 200)) - 100;
+  const sg = g.createLinearGradient(0, sy - 60, 0, sy + 4);
+  sg.addColorStop(0, 'rgba(120,255,200,0)'); sg.addColorStop(1, 'rgba(120,255,200,0.07)');
+  g.fillStyle = sg; g.fillRect(0, sy - 60, W, 64);
+  // sóng tín hiệu toả ra từ vùng đồng của icon
+  if (icons.length && now > nextRing) {
+    const ic = icons[(Math.random() * icons.length) | 0];
+    rings.push({ x: ic.x + ic.w / 2, y: ic.y + ic.h / 2, t0: now, r0: Math.max(ic.w, ic.h) * 0.6 });
+    nextRing = now + (900 + Math.random() * 1800) / Math.max(0.2, P.pulses);
+  }
+  rings = rings.filter(r => now - r.t0 < 1600);
+  for (const r of rings) {
+    const q = (now - r.t0) / 1600;
+    g.strokeStyle = `rgba(90,240,255,${0.45 * (1 - q)})`; g.lineWidth = 2 * (1 - q) + 0.5;
+    g.beginPath(); g.arc(r.x, r.y, r.r0 + q * 90, 0, 7); g.stroke();
+  }
+  // xung sáng có đuôi
+  g.globalCompositeOperation = 'lighter';
+  for (const q of pulses) {
+    const L = q.p.len[q.p.len.length - 1];
+    const born = Math.min(1, (now - (q.born || 0)) / 500);   // xung mới hiện dần
+    const col = q.p.main ? '90,240,255' : '255,225,140';
+    const tail = q.p.main ? 46 : 28, dir = q.back ? 1 : -1;
+    for (let k = 6; k >= 0; k--) {
+      const ss = (q.back ? L - q.s : q.s) + dir * tail * k / 6;
+      if (ss < 0 || ss > L) continue;
+      const [x, y] = at(q.p, ss), a = 1 - k / 7, r = (q.p.main ? 7 : 5) * (0.5 + a * 0.5);
+      g.globalAlpha = a * 0.8 * born; g.drawImage(softSprite(`rgba(${col},0.9)`, 32), x - r, y - r, r * 2, r * 2);
+    }
+    const [x, y] = at(q.p, q.back ? L - q.s : q.s);
+    g.globalAlpha = born; g.fillStyle = '#fff'; g.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
+  }
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  for (const p of b.parts) if (p.kind === 'led') {
+    const v = Math.sin(t * p.rate * 5 + p.ph);
+    if (v < -0.2) continue;
+    g.globalAlpha = 0.5 + 0.5 * v;
+    g.drawImage(softSprite(p.col, 32), p.x - 10, p.y - 10, p.w + 20, p.h + 20);
+    g.fillStyle = p.col; g.fillRect(p.x + 1.5, p.y, p.w - 3, p.h);
+  }
+  g.globalAlpha = 1;
+}
+
+startTheme({
+  shader: SHADER, uniforms: ['board'],
+  defaults: { sigma: 60, warp: 6, board: 0, traces: 1, parts: 1, pulses: 1.4, speed: 1.3 },
+  live: ['pulses', 'speed'],
+  decorate, reset, relayout, step, overlay,
+});
+</script>
+<script src="share.js"></script>
+</body>
+</html>

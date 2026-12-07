@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorepaper · Snowfield</title>
+<!-- Shorepaper · Snowfield: icon nằm trên đảo tuyết, quanh là biển lạnh có băng trôi, tuyết rơi. Tự thiết kế, GPL-3.0. -->
+<link rel="stylesheet" href="mine/theme.css">
+<style>html, body { background: #1f4f6b; }</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="mine/common.js"></script>
+<script>
+const T = 0.42;                                     // ngưỡng bờ: field lớn hơn là tuyết
+const C = {
+  snowHi: hex('#f7fafd'), snowLo: hex('#d6e3ef'), snowShadow: hex('#b9cde0'),
+  cliff: hex('#e8f4fa'), cliffDark: hex('#8fb9cf'),
+  slush: hex('#a9dbe6'), shallow: hex('#5aa9c0'), deep: hex('#1f6189'), deeper: hex('#174d73'),
+};
+
+// Nền vẽ trên card đồ hoạ mỗi khung (xem mine/common.js): trường quanh icon trộn dần cũ→mới nên đường bờ trượt mượt
+const SHADER = `
+const float T = 0.42;
+vec3 paint(vec2 p, vec2 dp) {
+  float x = p.x, y = p.y, t = uT;
+  float n1 = tex(x / 3.2, y / 3.2), n2 = tex(x / 1.1 + 40.0, y / 1.1 + 70.0);
+  float f = fieldAt(p) + (n1 - 0.5) * 0.2;
+  float grain = (hash2(dp, 1.0) - 0.5) * 7.0;
+  vec3 c;
+  if (f > T) {
+    float drift = tex(x / 4.0 + 13.0, y / 1.6) * 0.65 + n2 * 0.35;
+    c = mix(vec3(247.0, 250.0, 253.0), vec3(214.0, 227.0, 239.0), ss(0.35, 0.85, drift));
+    c = mix(c, vec3(185.0, 205.0, 224.0), ss(0.55, 0.75, tex(x / 2.2 + 7.0, y / 2.2 + 3.0)) * 0.35);
+    float edge = 1.0 - ss(T, T + 0.05, f);
+    c = mix(c, vec3(232.0, 244.0, 250.0), edge * 0.7);
+    if (f < T + 0.012) c = mix(c, vec3(143.0, 185.0, 207.0), 0.55);
+  } else {
+    float d = ss(0.0, 0.42, T - f);
+    c = mix(vec3(90.0, 169.0, 192.0), vec3(31.0, 97.0, 137.0), ss(0.0, 0.75, d));
+    c = mix(c, vec3(23.0, 77.0, 115.0), ss(0.7, 1.0, d) * 0.5);
+    float big = tex(x / 11.7 + 31.0 - t * 0.35, y / 9.3 + 17.0);
+    c = mix(c, vec3(90.0, 169.0, 192.0), ss(0.45, 0.75, big) * 0.22);
+    // gợn sóng trôi chậm
+    float ripple = tex((x - t * 9.0) / 7.3 + 50.0, y / 1.35 + t * 0.15) * 0.6 + tex((x + t * 6.0) / 3.1 + 11.0, y / 0.83 + 5.0) * 0.4;
+    c = mix(c, vec3(169.0, 219.0, 230.0), ss(0.6, 0.78, ripple) * 0.16);
+    float sl = 1.0 - ss(0.0, 0.06, d);
+    c = mix(c, vec3(169.0, 219.0, 230.0), sl * (0.5 + n2 * 0.45));
+  }
+  return c + grain;
+}
+`;
+
+// cây thông phủ tuyết và đá trên đảo, ước lượng theo field (không đặt đè lên icon)
+function decorate(g) {
+  const want = Math.round(P.trees * Math.max(1, icons.length / 6));
+  const trees = [];
+  for (let tries = 0; trees.length < want && tries < want * 60; tries++) {
+    const x = rnd() * W, y = rnd() * H, f = fieldAt(x, y);
+    if (f < T + 0.1 || insideIcon(x, y, 10)) continue;
+    if (trees.some(t => Math.hypot(t.x - x, t.y - y) < 24)) continue;
+    trees.push({ x, y, s: 1 + rnd() * 0.7 });
+  }
+  trees.sort((p, q) => p.y - q.y);
+  for (const t of trees) pine(g, t.x, t.y, t.s);
+  for (let i = 0; i < want * 0.6; i++) {
+    const x = rnd() * W, y = rnd() * H, f = fieldAt(x, y);
+    if (f < T + 0.02 || f > T + 0.12 || insideIcon(x, y, 6)) continue;
+    rock(g, x, y, 3 + rnd() * 4);
+  }
+}
+function pine(g, x, y, k) {
+  const hgt = 26 * k, wid = 15 * k;
+  g.fillStyle = 'rgba(70,100,130,0.22)';
+  g.beginPath(); g.ellipse(x + hgt * 0.35, y + 2, wid * 0.75, 3.2 * k, -0.15, 0, 7); g.fill();
+  g.fillStyle = '#5b4636'; g.fillRect(x - 1.2 * k, y - 4 * k, 2.4 * k, 5 * k);
+  for (let i = 0; i < 3; i++) {
+    const ty = y - 4 * k - i * hgt * 0.26, tw = wid * (1 - i * 0.24), th = hgt * 0.42;
+    g.fillStyle = i % 2 ? '#2f5f55' : '#2a5449';
+    g.beginPath(); g.moveTo(x - tw / 2, ty); g.lineTo(x + tw / 2, ty); g.lineTo(x, ty - th); g.closePath(); g.fill();
+    g.fillStyle = 'rgba(248,251,255,0.92)';
+    g.beginPath(); g.moveTo(x - tw * 0.32, ty - th * 0.34); g.quadraticCurveTo(x, ty - th * 0.2, x + tw * 0.12, ty - th * 0.42);
+    g.lineTo(x, ty - th); g.closePath(); g.fill();
+  }
+}
+function rock(g, x, y, r) {
+  g.fillStyle = '#6f8494'; g.beginPath(); g.ellipse(x, y, r * 1.3, r, 0.3, 0, 7); g.fill();
+  g.fillStyle = 'rgba(250,252,255,0.9)'; g.beginPath(); g.ellipse(x - r * 0.2, y - r * 0.45, r * 1.0, r * 0.45, 0.3, 0, 7); g.fill();
+}
+
+/* ---- chuyển động: băng trôi và tuyết rơi ---- */
+let floes = [], flakes = [];
+function reset() {
+  floes = [];
+  const n = Math.round(P.floes * (W * H) / (1920 * 1080));
+  for (let tries = 0; floes.length < n && tries < n * 50; tries++) {
+    const x = rnd() * W, y = rnd() * H;
+    if (fieldAt(x, y) > T - 0.15) continue;
+    const r = 12 + rnd() * 34, pts = [], sq = 0.45 + rnd() * 0.45;
+    const m = 9 + (rnd() * 6 | 0);
+    for (let i = 0; i < m; i++) { const a = i / m * Math.PI * 2 + (rnd() - 0.5) * 0.3; const rr = r * (0.55 + rnd() * 0.5); pts.push([Math.cos(a) * rr, Math.sin(a) * rr * sq]); }
+    floes.push({ x, y, r, pts, a: rnd() * 6.28, va: (rnd() - 0.5) * 0.05, vx: 4 + rnd() * 4, vy: (rnd() - 0.5) * 2 });
+  }
+  flakes = [];
+  const fn = Math.round(P.snow * 420 * (W * H) / (1920 * 1080));
+  for (let i = 0; i < fn; i++) flakes.push({ x: rnd() * W, y: rnd() * H, z: 0.4 + rnd() * 0.9, ph: rnd() * 6.28 });
+}
+function relayout() { }                         // dời icon: giữ nguyên băng và tuyết, băng tự lách khỏi bờ mới
+function step(dt, now) {
+  const sp = P.drift, t = now / 1000, wind = windAt(t);
+  for (const f of floes) {
+    f.bx ??= f.vx; f.by ??= f.vy;
+    // trôi theo dòng + gió; gần bờ thì bị đẩy ra theo hướng trường giảm (lách mềm, không bật ngược)
+    const fv = fieldAt(f.x, f.y);
+    if (fv > T - 0.25) { const [gx, gy] = fieldGrad(f.x, f.y, 10); const push = (fv - (T - 0.25)) * 900; f.vx -= gx * push * dt * 60; f.vy -= gy * push * dt * 60; }
+    f.vx = approach(f.vx, f.bx + wind * 3, 0.4, dt); f.vy = approach(f.vy, f.by, 0.4, dt);
+    f.x += f.vx * sp * dt; f.y += f.vy * sp * dt;
+    f.a += (f.va + f.vx * 0.002) * sp * dt;
+    if (f.x > W + 60) f.x = -60; if (f.x < -60) f.x = W + 60;
+    if (f.y > H + 60) f.y = -60; if (f.y < -60) f.y = H + 60;
+  }
+  for (const k of flakes) {
+    k.y += (16 + 28 * k.z) * dt * (0.4 + sp * 0.6);
+    k.x += (Math.sin(t * (0.6 + k.z * 0.5) + k.ph) * 9 + 4 + wind * 22) * dt * k.z;
+    if (k.y > H + 4) { k.y = -4; k.x = Math.random() * W; }
+    if (k.x > W + 4) k.x = -4; if (k.x < -4) k.x = W + 4;
+  }
+}
+function overlay(g, now) {
+  const t = now / 1000;
+  for (const f of floes) {
+    const fade = 1 - smoothstep(T - 0.14, T - 0.02, fieldAt(f.x, f.y));   // băng lẫn vào bờ đang lan ra thì mờ dần
+    if (fade <= 0.01) continue;
+    const bob = 1 + 0.025 * Math.sin(t * 1.3 + f.r);
+    g.save(); g.globalAlpha = fade; g.translate(f.x, f.y); g.rotate(f.a); g.scale(bob, bob);
+    g.fillStyle = 'rgba(120,190,210,0.35)'; poly(g, f.pts, 0, 0, 1.25); g.fill();
+    g.fillStyle = 'rgba(15,45,70,0.3)'; poly(g, f.pts, 3, 4); g.fill();
+    g.fillStyle = '#b4d9e6'; poly(g, f.pts, 0, 1.5); g.fill();
+    g.fillStyle = '#f3f9fc'; poly(g, f.pts, 0, 0, 0.88); g.fill();
+    g.fillStyle = 'rgba(200,225,238,0.8)'; poly(g, f.pts, f.r * 0.12, f.r * 0.06, 0.45); g.fill();
+    g.restore();
+  }
+  for (const k of flakes) {
+    g.globalAlpha = 0.55 + 0.35 * k.z;
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(k.x, k.y, 0.6 + k.z * 1.2, 0, 6.3); g.fill();
+  }
+  g.globalAlpha = 1;
+}
+function poly(g, pts, ox, oy, sc = 1) {
+  g.beginPath();
+  pts.forEach(([x, y], i) => i ? g.lineTo(x * sc + ox, y * sc + oy) : g.moveTo(x * sc + ox, y * sc + oy));
+  g.closePath();
+}
+
+startTheme({
+  shader: SHADER, uniforms: [], animated: true,
+  defaults: { sigma: 90, warp: 30, trees: 12, floes: 10, snow: 0.5, drift: 1 },
+  live: ['floes', 'snow', 'drift'],
+  decorate, reset, relayout, step, overlay,
+});
+</script>
+<script src="share.js"></script>
+</body>
+</html>

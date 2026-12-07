@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorepaper · Dunes</title>
+<!-- Shorepaper · Dunes: icon nằm trong ốc đảo cỏ xanh, quanh là sa mạc gợn cát; đoàn lạc đà đi ngang, gió cuốn cát. Tự thiết kế, GPL-3.0. -->
+<link rel="stylesheet" href="mine/theme.css">
+<style>html, body { background: #e0a865; }</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="mine/common.js"></script>
+<script>
+const T = 0.45;
+const C = {
+  hi: hex('#f6d39a'), mid: hex('#e8b273'), lo: hex('#c98a4d'), deep: hex('#a96a37'),
+  damp: hex('#b8895a'), grass: hex('#86b25a'), grassDark: hex('#5f8f3d'), grassLight: hex('#a7c96f'),
+  water: hex('#3d9fae'), waterDeep: hex('#2b7f91'),
+};
+const ANG = -0.42, CA = Math.cos(ANG), SA = Math.sin(ANG);
+
+// Nền vẽ trên card đồ hoạ mỗi khung (xem mine/common.js): trường quanh icon trộn dần cũ→mới nên đường bờ trượt mượt
+const SHADER = `
+const float T = 0.45;
+const float CA = 0.913089, SA = -0.407760;
+vec3 paint(vec2 p, vec2 dp) {
+  float x = p.x, y = p.y;
+  float lam = 19.0 / max(0.3, u_ripples);
+  float n1 = tex(x / 3.4, y / 3.4);
+  float f = fieldAt(p) + (n1 - 0.5) * 0.18;
+  float grain = (hash2(dp, 2.0) - 0.5) * 9.0;
+  vec3 c;
+  if (f > T + 0.02) {
+    float pat = tex(x / 1.7 + 21.0, y / 1.7 + 9.0) * 0.6 + tex(x / 0.7, y / 0.7) * 0.4;
+    c = mix(vec3(134.0, 178.0, 90.0), vec3(95.0, 143.0, 61.0), ss(0.45, 0.8, pat));
+    c = mix(c, vec3(167.0, 201.0, 111.0), ss(0.55, 0.3, pat) * 0.5);
+    float rim = 1.0 - ss(T + 0.02, T + 0.09, f);
+    c = mix(c, vec3(167.0, 201.0, 111.0), rim * 0.45);
+  } else {
+    float big = tex(x / 10.3 + 3.0, y / 8.1 + 11.0);
+    float u = (x * CA + y * SA) / lam + (tex(x / 5.3, y / 5.3) - 0.5) * 3.2 + big * 2.2;
+    float ph = u - floor(u);
+    float ridge = ph < 0.72 ? ph / 0.72 : (1.0 - ph) / 0.28;
+    float rip = ss(0.1, 0.95, ridge);
+    float fade = 0.55 + 0.45 * ss(0.2, 0.7, tex(x / 4.7 + 50.0, y / 4.7));
+    c = mix(vec3(232.0, 178.0, 115.0), vec3(246.0, 211.0, 154.0), ss(0.35, 0.75, big));
+    c = mix(c, vec3(201.0, 138.0, 77.0), ss(0.55, 0.25, big) * 0.6);
+    c = mix(c, vec3(201.0, 138.0, 77.0), (1.0 - rip) * 0.32 * fade);
+    c = mix(c, vec3(246.0, 211.0, 154.0), rip * 0.18 * fade);
+    c = mix(c, vec3(184.0, 137.0, 90.0), ss(T - 0.1, T + 0.02, f) * 0.75);
+  }
+  return c + grain;
+}
+`;
+
+function decorate(g) {
+  const want = Math.round(P.palms * Math.max(1, icons.length / 6));
+  const palms = [];
+  for (let tries = 0; palms.length < want && tries < want * 80; tries++) {
+    const x = rnd() * W, y = rnd() * H, f = fieldAt(x, y);
+    if (f < T + 0.05 || f > T + 0.4 || insideIcon(x, y, 8)) continue;
+    if (palms.some(p => Math.hypot(p.x - x, p.y - y) < 30)) continue;
+    palms.push({ x, y, k: 0.9 + rnd() * 0.6, a: rnd() * 6.28 });
+  }
+  for (const p of palms) palmShadow(g, p);
+  for (const p of palms) palm(g, p);
+  // bụi cây khô và đá rải rác trên cát
+  const n = Math.round((W * H) / 26000);
+  for (let i = 0; i < n; i++) {
+    const x = rnd() * W, y = rnd() * H;
+    if (fieldAt(x, y) > T - 0.12) continue;
+    if (rnd() < 0.6) shrub(g, x, y, 2 + rnd() * 3); else stone(g, x, y, 1.5 + rnd() * 2.5);
+  }
+}
+function palmShadow(g, p) {
+  g.save(); g.translate(p.x + 16 * p.k, p.y + 9 * p.k); g.rotate(p.a);
+  g.fillStyle = 'rgba(60,80,30,0.28)';
+  for (let i = 0; i < 7; i++) { g.rotate(Math.PI * 2 / 7); g.beginPath(); g.ellipse(9 * p.k, 0, 10 * p.k, 2.6 * p.k, 0, 0, 7); g.fill(); }
+  g.restore();
+}
+function palm(g, p) {
+  g.save(); g.translate(p.x, p.y); g.rotate(p.a);
+  for (let i = 0; i < 7; i++) {
+    g.rotate(Math.PI * 2 / 7);
+    g.fillStyle = i % 2 ? '#3f7a34' : '#4c8c3c';
+    g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(7 * p.k, -4 * p.k, 16 * p.k, 1.5 * p.k); g.quadraticCurveTo(7 * p.k, 2.5 * p.k, 0, 0); g.fill();
+    g.strokeStyle = 'rgba(30,60,25,0.55)'; g.lineWidth = 0.6 * p.k;
+    g.beginPath(); g.moveTo(1, 0); g.quadraticCurveTo(7 * p.k, -1 * p.k, 15 * p.k, 1.4 * p.k); g.stroke();
+  }
+  g.fillStyle = '#7a5a2e'; g.beginPath(); g.arc(0, 0, 2.2 * p.k, 0, 7); g.fill();
+  g.restore();
+}
+function shrub(g, x, y, r) {
+  g.fillStyle = 'rgba(120,80,40,0.25)'; g.beginPath(); g.ellipse(x + r * 0.8, y + r * 0.5, r * 1.2, r * 0.6, 0, 0, 7); g.fill();
+  g.fillStyle = '#9a8a4a'; for (let i = 0; i < 4; i++) { g.beginPath(); g.arc(x + (rnd() - 0.5) * r, y + (rnd() - 0.5) * r, r * 0.6, 0, 7); g.fill(); }
+}
+function stone(g, x, y, r) {
+  g.fillStyle = 'rgba(110,70,35,0.3)'; g.beginPath(); g.ellipse(x + r, y + r * 0.6, r * 1.2, r * 0.7, 0, 0, 7); g.fill();
+  g.fillStyle = '#b08a64'; g.beginPath(); g.ellipse(x, y, r * 1.2, r * 0.9, 0.4, 0, 7); g.fill();
+}
+
+/* ---- đoàn lạc đà và cát bay ---- */
+let caravan = null, gusts = [], tracks = [], clouds = null, devils = [], hawks = [], grains = [];
+function reset() {
+  gusts = [];
+  const n = Math.round(P.wind * 220 * (W * H) / (1920 * 1080));
+  for (let i = 0; i < n; i++) gusts.push({ x: rnd() * W, y: rnd() * H, l: 24 + rnd() * 70, v: 70 + rnd() * 90, ph: rnd() * 6.28 });
+  grains = Array.from({ length: Math.round(P.wind * 500 * (W * H) / (1920 * 1080)) }, () => ({ x: Math.random() * W, y: Math.random() * H, v: 90 + Math.random() * 120, ph: Math.random() * 6.28 }));
+  clouds = makeCloudShadows(Math.round(4 * (W * H) / (1920 * 1080)) + 1, 'rgba(90,50,20,0.16)', 18, 260);
+  devils = [];
+  // chim ưng lượn vòng trên các ốc đảo
+  hawks = icons.length ? Array.from({ length: Math.min(3, Math.ceil(icons.length / 4)) }, (_, i) => {
+    const ic = icons[(Math.random() * icons.length) | 0];
+    return { cx: ic.x + ic.w / 2, cy: ic.y + ic.h / 2, r: 90 + Math.random() * 90, a: Math.random() * 6.28, v: (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.2) };
+  }) : [];
+  newCaravan(true);
+}
+function relayout() {
+  // chim ưng bay sang ốc đảo gần nhất ở chỗ mới, không biến mất rồi hiện lại
+  for (const h of hawks) {
+    if (!icons.length) break;
+    let best = icons[0], bd = 1e9;
+    for (const ic of icons) { const d = Math.hypot(ic.x + ic.w / 2 - h.cx, ic.y + ic.h / 2 - h.cy); if (d < bd) { bd = d; best = ic; } }
+    h.tx = best.x + best.w / 2; h.ty = best.y + best.h / 2;
+  }
+}
+function newCaravan(mid) {
+  if (P.caravan !== 1) { caravan = null; return; }
+  // chọn một đường ngang đi qua toàn cát (thử vài lần)
+  let best = null;
+  for (let i = 0; i < 30; i++) {
+    const y = 60 + Math.random() * (H - 120), slope = (Math.random() - 0.5) * 0.25;
+    let ok = 0; for (let x = 0; x < W; x += 40) if (fieldAt(x, y + x * slope) < T - 0.12) ok++;
+    if (!best || ok > best.ok) best = { y, slope, ok };
+  }
+  caravan = { y0: best.y, slope: best.slope, x: mid ? Math.random() * W * 0.6 : -120, n: 3 + (Math.random() * 3 | 0) };
+  tracks = [];
+}
+function step(dt, now) {
+  const gust = 0.6 + 0.6 * Math.max(0, Math.sin(now / 2600));   // gió thổi từng đợt
+  for (const q of gusts) { q.x += q.v * gust * dt; q.y += Math.sin(now / 700 + q.ph) * 8 * dt; if (q.x > W + 80) { q.x = -80; q.y = Math.random() * H; } }
+  for (const q of grains) { q.x += q.v * gust * dt; q.y += Math.sin(now / 400 + q.ph) * 10 * dt; if (q.x > W + 5) { q.x = -5; q.y = Math.random() * H; } }
+  if (clouds) clouds.step(dt);
+  for (const h of hawks) { h.a += h.v * dt; h.cx = approach(h.cx, h.tx ?? h.cx, 0.6, dt); h.cy = approach(h.cy, h.ty ?? h.cy, 0.6, dt); }
+  // lốc cát nhỏ thỉnh thoảng chạy ngang sa mạc
+  if (P.wind > 0 && devils.length < 2 && Math.random() < dt * 0.05 * P.wind) {
+    for (let i = 0; i < 10; i++) { const y = Math.random() * H; if (fieldAt(0, y) < T - 0.1) { devils.push({ x: -40, y, v: 35 + Math.random() * 25, t: 0, parts: Array.from({ length: 40 }, () => ({ a: Math.random() * 6.28, h: Math.random(), r: Math.random() })) }); break; } }
+  }
+  for (const d of devils) { d.x += d.v * dt; d.y += Math.sin(d.t * 0.8) * 6 * dt; d.t += dt; }
+  devils = devils.filter(d => d.x < W + 60);
+  if (caravan) {
+    caravan.x += 12 * dt;
+    if (Math.floor(caravan.x / 7) !== caravan.lastStep) {
+      caravan.lastStep = Math.floor(caravan.x / 7);
+      tracks.push([caravan.x - caravan.n * 40 + 10, caravan.y0 + (caravan.x - caravan.n * 40 + 10) * caravan.slope, now]);
+      if (tracks.length > 160) tracks.shift();
+    }
+    if (caravan.x - caravan.n * 40 > W + 60) newCaravan(false);
+  } else if (P.caravan === 1) newCaravan(false);
+}
+function camel(g, x, y, ang, k, t, rider) {
+  g.save(); g.translate(x, y); g.rotate(ang);
+  // bóng đổ dài về phía dưới phải
+  g.save(); g.translate(7, 6); g.fillStyle = 'rgba(90,50,20,0.28)';
+  g.beginPath(); g.ellipse(0, 0, 11 * k, 4 * k, 0, 0, 7); g.fill(); g.beginPath(); g.ellipse(13 * k, 0, 4 * k, 1.6 * k, 0, 0, 7); g.fill(); g.restore();
+  const sw = Math.sin(t * 6) * 1.6 * k;
+  g.strokeStyle = '#7b5530'; g.lineWidth = 1.6 * k; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(5 * k, -3 * k); g.lineTo(8 * k + sw, -6 * k); g.moveTo(5 * k, 3 * k); g.lineTo(8 * k - sw, 6 * k);
+  g.moveTo(-6 * k, -3 * k); g.lineTo(-9 * k - sw, -6 * k); g.moveTo(-6 * k, 3 * k); g.lineTo(-9 * k + sw, 6 * k); g.stroke();
+  g.fillStyle = '#b27c45'; g.beginPath(); g.ellipse(0, 0, 10 * k, 4.2 * k, 0, 0, 7); g.fill();
+  g.fillStyle = '#c48d55'; g.beginPath(); g.ellipse(-1 * k, -0.6 * k, 4 * k, 2.6 * k, 0, 0, 7); g.fill();
+  g.strokeStyle = '#a97240'; g.lineWidth = 2.2 * k; g.beginPath(); g.moveTo(9 * k, 0); g.quadraticCurveTo(13 * k, 0, 15 * k, 0); g.stroke();
+  g.fillStyle = '#a97240'; g.beginPath(); g.ellipse(16 * k, 0, 2.6 * k, 1.8 * k, 0, 0, 7); g.fill();
+  if (rider) { g.fillStyle = '#e9e2d0'; g.beginPath(); g.arc(-1 * k, 0, 2.6 * k, 0, 7); g.fill(); g.fillStyle = '#3a5f8a'; g.beginPath(); g.arc(-1 * k, 0, 1.4 * k, 0, 7); g.fill(); }
+  g.restore();
+}
+function overlay(g, now) {
+  const t = now / 1000;
+  if (clouds) clouds.draw(g);
+  if (caravan) {
+    g.fillStyle = 'rgba(150,100,55,0.22)';
+    for (const [x, y, t0] of tracks) { const a = 1 - (now - t0) / 60000; if (a <= 0) continue; g.globalAlpha = a; g.fillRect(x - 1, y - 2.5, 2, 1.6); g.fillRect(x + 2, y + 1.5, 2, 1.6); }
+    g.globalAlpha = 1;
+    const ang = Math.atan(caravan.slope);
+    for (let i = 0; i < caravan.n; i++) {
+      const x = caravan.x - i * 40, y = caravan.y0 + x * caravan.slope;
+      if (x < -40 || x > W + 40) continue;
+      camel(g, x, y, ang, 1.8, now / 1000 + i * 0.7, i === 0 || i === caravan.n - 1);
+    }
+  }
+  g.strokeStyle = 'rgba(255,236,200,0.45)'; g.lineWidth = 1.1;
+  g.beginPath();
+  for (const q of gusts) { g.moveTo(q.x, q.y); g.quadraticCurveTo(q.x - q.l * 0.5, q.y + 3 * Math.sin(t * 2 + q.ph), q.x - q.l, q.y + Math.sin(q.ph) * 3); }
+  g.stroke();
+  g.fillStyle = 'rgba(255,240,210,0.55)';
+  for (const q of grains) g.fillRect(q.x, q.y, 1.4, 1);
+  // lốc cát: hạt cát xoáy vòng, càng lên cao càng rộng
+  for (const d of devils) {
+    g.fillStyle = 'rgba(120,80,40,0.12)'; g.beginPath(); g.ellipse(d.x + 10, d.y + 6, 22, 8, 0, 0, 7); g.fill();
+    for (const p of d.parts) {
+      const a = p.a + t * (4 + p.r * 3), rad = 6 + p.h * 26;
+      g.fillStyle = `rgba(230,190,130,${0.25 + 0.4 * (1 - p.h)})`;
+      g.fillRect(d.x + Math.cos(a) * rad, d.y - p.h * 40 + Math.sin(a) * rad * 0.35, 2, 2);
+    }
+  }
+  // chim ưng: bóng trên cát + cánh dang rộng
+  for (const h of hawks) {
+    const x = h.cx + Math.cos(h.a) * h.r, y = h.cy + Math.sin(h.a) * h.r * 0.7, ang = h.a + (h.v > 0 ? Math.PI / 2 : -Math.PI / 2);
+    for (const [ox, oy, col] of [[18, 14, 'rgba(70,40,15,0.25)'], [0, 0, '#3a2a1c']]) {
+      g.save(); g.translate(x + ox, y + oy); g.rotate(ang);
+      const flap = Math.sin(t * 3 + h.a) * 0.15;
+      g.fillStyle = col; g.beginPath();
+      g.moveTo(0, -6); g.quadraticCurveTo(-8, -2 - flap * 10, -16, 2 + flap * 8); g.quadraticCurveTo(-6, 1, 0, 4);
+      g.quadraticCurveTo(6, 1, 16, 2 + flap * 8); g.quadraticCurveTo(8, -2 - flap * 10, 0, -6); g.fill();
+      g.restore();
+    }
+  }
+}
+
+startTheme({
+  shader: SHADER, uniforms: ['ripples'],
+  defaults: { sigma: 80, warp: 28, ripples: 1, palms: 10, caravan: 1, wind: 0.6 },
+  live: ['caravan', 'wind'],
+  decorate, reset, relayout, step, overlay,
+});
+</script>
+<script src="share.js"></script>
+</body>
+</html>

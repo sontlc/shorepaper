@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorepaper · Starlight</title>
+<!-- Shorepaper · Starlight: trời đêm, icon nằm trong tinh vân phát sáng, nối nhau thành chòm sao; cực quang và sao băng. Tự thiết kế, GPL-3.0. -->
+<link rel="stylesheet" href="mine/theme.css">
+<style>html, body { background: #0b1230; }</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="mine/common.js"></script>
+<script>
+const C = {
+  top: hex('#070c24'), bottom: hex('#17204a'), haze: hex('#1f2c5e'),
+  violet: hex('#7a55d6'), teal: hex('#2bb7b0'), rose: hex('#d0679a'), core: hex('#e9e4ff'),
+};
+
+// Nền vẽ trên card đồ hoạ mỗi khung (xem mine/common.js): trường quanh icon trộn dần cũ→mới nên đường bờ trượt mượt
+const SHADER = `
+vec3 paint(vec2 p, vec2 dp) {
+  float x = p.x, y = p.y, vy = y / uH, t = uT;
+  vec3 c = mix(vec3(7.0, 12.0, 36.0), vec3(23.0, 32.0, 74.0), ss(0.0, 1.0, vy));
+  float bx = (x / uW - 0.15 - vy * 0.8) * 3.2 + (tex(x / 6.1, y / 6.1) - 0.5) * 1.6;
+  float band = exp(-bx * bx);
+  float dust = tex(x / 1.9 + 70.0, y / 1.9 + 20.0);
+  c = mix(c, vec3(31.0, 44.0, 94.0), band * (0.35 + dust * 0.5));
+  float f = fieldAt(p);
+  if (f > 0.02) {
+    // tinh vân cuộn chậm và thở
+    float swirl = tex(x / 2.7 + f * 9.0 + t * 0.35, y / 2.7 - f * 7.0 - t * 0.22);
+    float hue = tex(x / 7.7 + 5.0 + t * 0.08, y / 7.7 + 5.0);
+    vec3 b = mix(vec3(122.0, 85.0, 214.0), vec3(43.0, 183.0, 176.0), ss(0.35, 0.7, hue));
+    b = mix(b, vec3(208.0, 103.0, 154.0), ss(0.6, 0.85, swirl) * 0.35);
+    float breathe = 0.88 + 0.12 * sin(t * 0.6 + f * 3.0);
+    float glow = ss(0.04, 1.4, f) * (0.3 + swirl * 0.55) * (0.75 + 0.25 * tex(x / 4.1 + 2.0 - t * 0.2, y / 4.1 + 8.0)) * breathe;
+    float dark = ss(0.6, 0.82, tex(x / 2.3 + 9.0, y / 1.7 + 3.0 + t * 0.1)) * 0.22;
+    c += b * glow * (0.55 - dark);
+    c = mix(c, vec3(233.0, 228.0, 255.0), ss(1.1, 1.9, f) * 0.1);
+  }
+  return c + (hash2(dp, 3.0) - 0.5) * 5.0;
+}
+`;
+
+let twinkle = [];
+function decorate(g) {
+  // sao tĩnh: nhiều sao nhỏ, ít sao sáng có tia chữ thập
+  const n = Math.round(P.stars * W * H / 2200);
+  twinkle = [];
+  for (let i = 0; i < n; i++) {
+    const x = rnd() * W, y = rnd() * H, m = rnd();
+    if (insideIcon(x, y, 2)) continue;
+    const r = m < 0.9 ? 0.35 + rnd() * 0.5 : 0.8 + rnd() * 0.9;
+    const tint = rnd();
+    const col = tint < 0.15 ? '255,214,170' : tint < 0.3 ? '180,210,255' : '245,246,255';
+    g.fillStyle = `rgba(${col},${0.35 + rnd() * 0.6})`;
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    if (m > 0.985) {
+      g.strokeStyle = `rgba(${col},0.45)`; g.lineWidth = 0.6;
+      g.beginPath(); g.moveTo(x - r * 5, y); g.lineTo(x + r * 5, y); g.moveTo(x, y - r * 5); g.lineTo(x, y + r * 5); g.stroke();
+    } else if (m > 0.8 && twinkle.length < 700) twinkle.push({ x, y, r: r + 0.4, col, ph: rnd() * 6.28, sp: 0.6 + rnd() * 1.6 });
+  }
+  if (P.lines === 1) constellations(g);
+}
+// chòm sao: nối các icon gần nhau theo cây khung nhỏ nhất, chỉ giữ đoạn không quá dài
+function constellations(g) {
+  const pts = icons.map(ic => [ic.x + ic.w / 2, ic.y + ic.h * 0.36]);
+  if (pts.length < 2) return;
+  const inTree = new Set([0]), edges = [];
+  while (inTree.size < pts.length) {
+    let best = null;
+    for (const i of inTree) for (let j = 0; j < pts.length; j++) {
+      if (inTree.has(j)) continue;
+      const d = Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]);
+      if (!best || d < best.d) best = { i, j, d };
+    }
+    inTree.add(best.j);
+    if (best.d < 320) edges.push(best);
+  }
+  g.strokeStyle = 'rgba(200,210,255,0.28)'; g.lineWidth = 1; g.setLineDash([2, 5]);
+  g.beginPath();
+  for (const e of edges) { g.moveTo(pts[e.i][0], pts[e.i][1]); g.lineTo(pts[e.j][0], pts[e.j][1]); }
+  g.stroke(); g.setLineDash([]);
+  // sao nhỏ ở hai góc dưới mỗi icon, như điểm neo của chòm sao
+  g.fillStyle = 'rgba(235,240,255,0.85)';
+  for (const ic of icons) for (const [x, y] of [[ic.x + 4, ic.y + ic.h - 4], [ic.x + ic.w - 4, ic.y + 6]]) { g.beginPath(); g.arc(x, y, 1.1, 0, 7); g.fill(); }
+}
+
+/* ---- cực quang, tinh vân thở, bụi sao trôi, đom đóm sáng quanh icon, sao lấp lánh, sao băng, vệ tinh ---- */
+let curtain = null, meteors = [], nextMeteor = 0, dust = [], motes = [], sat = null, nextSat = 0;
+function makeCurtain() {
+  curtain = document.createElement('canvas'); curtain.width = 4; curtain.height = 256;
+  const g = curtain.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256);
+  gr.addColorStop(0, 'rgba(120,255,190,0)'); gr.addColorStop(0.18, 'rgba(120,255,190,0.55)');
+  gr.addColorStop(0.45, 'rgba(70,220,170,0.28)'); gr.addColorStop(0.8, 'rgba(140,90,220,0.1)'); gr.addColorStop(1, 'rgba(140,90,220,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
+}
+function reset() {
+  meteors = []; nextMeteor = performance.now() + 1500; nextSat = performance.now() + 8000; sat = null;
+  dust = Array.from({ length: Math.round(220 * (W * H) / (1920 * 1080)) }, () => ({ x: Math.random() * W, y: Math.random() * H, z: 0.3 + Math.random() * 0.7, ph: Math.random() * 6.28 }));
+  // đom đóm sáng bay vòng quanh từng icon
+  motes = [];
+  for (const ic of icons) for (let i = 0; i < 3; i++) motes.push({ ic, a: Math.random() * 6.28, r: 0.55 + Math.random() * 0.5, v: (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.35), ph: Math.random() * 6.28 });
+}
+function relayout() {
+  // gán lại đom đóm cho icon mới (giữ vị trí đang bay), thêm/bớt cho đủ 3 con mỗi icon
+  const want = icons.length * 3;
+  while (motes.length > want) motes.pop();
+  while (motes.length < want) motes.push({ a: Math.random() * 6.28, r: 0.55 + Math.random() * 0.5, v: (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.35), ph: Math.random() * 6.28 });
+  motes.forEach((m, i) => { m.ic = icons[Math.floor(i / 3)]; });
+}
+function step(dt, now) {
+  for (const m of meteors) m.t += dt;
+  meteors = meteors.filter(m => m.t < m.life);
+  if (P.meteors > 0 && now > nextMeteor) {
+    const burst = Math.random() < 0.2 ? 3 : 1;           // đôi khi một chùm 3 sao băng
+    for (let i = 0; i < burst; i++) {
+      const x = Math.random() * W * 0.8 + W * 0.1, y = Math.random() * H * 0.5;
+      const a = 0.35 + Math.random() * 0.5, v = 600 + Math.random() * 400;
+      meteors.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: -i * 0.25, life: 0.7 + Math.random() * 0.5 });
+    }
+    nextMeteor = now + (2 + Math.random() * 5) * 1000 / Math.max(0.05, P.meteors);
+  }
+  for (const d of dust) { d.x += 6 * d.z * dt; d.y += 1.5 * d.z * dt; if (d.x > W + 4) d.x = -4; if (d.y > H + 4) d.y = -4; }
+  for (const m of motes) {
+    m.a += m.v * dt;
+    const ic = m.ic, tx = ic.x + ic.w / 2, ty = ic.y + ic.h / 2;
+    m.cx = approach(m.cx ?? tx, tx, 1.2, dt); m.cy = approach(m.cy ?? ty, ty, 1.2, dt); m.R = approach(m.R ?? Math.max(ic.w, ic.h), Math.max(ic.w, ic.h), 1.2, dt);
+  }
+  if (!sat && now > nextSat) { sat = { x: -10, y: Math.random() * H * 0.6, vx: 25 + Math.random() * 15, vy: (Math.random() - 0.3) * 6 }; }
+  if (sat) { sat.x += sat.vx * dt; sat.y += sat.vy * dt; if (sat.x > W + 10) { sat = null; nextSat = now + 25000 + Math.random() * 30000; } }
+}
+function overlay(g, now) {
+  const t = now / 1000;
+  // tinh vân thở và cuộn chậm
+  // bụi sao trôi rất chậm (tạo chiều sâu)
+  g.fillStyle = 'rgba(200,210,255,0.35)';
+  for (const d of dust) { const a = 0.4 + 0.6 * Math.sin(t * 0.7 + d.ph); g.globalAlpha = 0.25 + a * 0.35 * d.z; g.fillRect(d.x, d.y, d.z * 1.2, d.z * 1.2); }
+  g.globalAlpha = 1;
+  if (P.aurora > 0) {
+    if (!curtain) makeCurtain();
+    const stp = 4, base = H * 0.04;
+    g.globalCompositeOperation = 'lighter';
+    for (let x = 0; x < W; x += stp) {
+      const u = x / W;
+      const y0 = base + Math.sin(u * 5.2 + t * 0.32) * H * 0.06 + Math.sin(u * 13.1 - t * 0.55) * H * 0.022;
+      const len = H * (0.22 + 0.12 * Math.sin(u * 7.3 + t * 0.4));
+      const a = P.aurora * 0.95 * (0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(u * 9.7 + t * 0.8), 2)) * smoothstep(0, 0.12, u) * smoothstep(1, 0.88, u);
+      if (a < 0.01) continue;
+      g.globalAlpha = a;
+      g.drawImage(curtain, 1, 0, 2, 256, x, y0, stp, len);
+    }
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+  }
+  for (const s of twinkle) {
+    const v = 0.5 + 0.5 * Math.sin(t * s.sp * 1.6 + s.ph);
+    g.fillStyle = `rgba(${s.col},${0.15 + v * 0.85})`;
+    g.beginPath(); g.arc(s.x, s.y, s.r * (0.6 + v * 0.7), 0, 7); g.fill();
+  }
+  g.globalCompositeOperation = 'lighter';
+  for (const m of motes) {
+    const cx = m.cx ?? m.ic.x + m.ic.w / 2, cy = m.cy ?? m.ic.y + m.ic.h / 2, R = (m.R ?? Math.max(m.ic.w, m.ic.h)) * m.r + 20;
+    const x = cx + Math.cos(m.a) * R, y = cy + Math.sin(m.a) * R * 0.75;
+    const a = 0.5 + 0.5 * Math.sin(t * 2 + m.ph);
+    g.globalAlpha = 0.4 + a * 0.6; g.drawImage(softSprite('rgba(170,240,255,0.9)', 32), x - 5, y - 5, 10, 10);
+  }
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  for (const m of meteors) {
+    if (m.t < 0) continue;
+    const p = m.t / m.life, x = m.x + m.vx * m.t, y = m.y + m.vy * m.t;
+    const tail = 0.22, gx = x - m.vx * tail, gy = y - m.vy * tail;
+    const gr = g.createLinearGradient(gx, gy, x, y);
+    const a = Math.sin(p * Math.PI);
+    gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, `rgba(255,255,255,${0.95 * a})`);
+    g.strokeStyle = gr; g.lineWidth = 2; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(gx, gy); g.lineTo(x, y); g.stroke();
+    g.globalAlpha = a; g.drawImage(softSprite('rgba(220,235,255,0.9)', 32), x - 7, y - 7, 14, 14); g.globalAlpha = 1;
+  }
+  if (sat) { const on = Math.floor(t * 1.5) % 2 === 0; g.fillStyle = on ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.45)'; g.fillRect(sat.x, sat.y, 2, 2); }
+}
+
+startTheme({
+  shader: SHADER, uniforms: [], animated: true,
+  defaults: { sigma: 100, warp: 34, stars: 1, aurora: 0.7, meteors: 0.5, lines: 1 },
+  live: ['aurora', 'meteors'],
+  decorate, reset, relayout, step, overlay,
+});
+</script>
+<script src="share.js"></script>
+</body>
+</html>

@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorepaper · Neon City</title>
+<!-- Shorepaper · Neon City: thành phố cyberpunk về đêm nhìn từ trên cao; icon nằm trên quảng trường phát sáng,
+     xe chạy thành vệt đèn, biển neon chớp, mưa rơi. Tự thiết kế, GPL-3.0. -->
+<link rel="stylesheet" href="mine/theme.css">
+<style>html, body { background: #0b0d1a; }</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="mine/common.js"></script>
+<script>
+const T = 0.4;
+const C = {
+  asphalt: hex('#0d0f1d'), asphalt2: hex('#121528'), plaza: hex('#151a36'), plaza2: hex('#101430'),
+  cyan: hex('#27e6ff'), magenta: hex('#ff2fb4'), violet: hex('#8b5cff'), haze: hex('#3a1550'),
+};
+const NEON = ['#27e6ff', '#ff2fb4', '#ffd23f', '#8b5cff', '#39ff9c', '#ff6a3d'];
+const ROOF = ['#1b1f3a', '#20254a', '#171a31', '#252b52', '#1e1b3c', '#2a2445', '#192640'];
+
+/* ---- bố cục thành phố: đường, khối nhà, nhà, biển hiệu (cùng hạt giống thì giống nhau) ---- */
+let city = null;
+function genCity() {
+  const key = `${W}x${H}@${seed}@${fieldVer}@${P.density}`;
+  if (city && city.key === key) return city;
+  const r = mulberry(seed * 17 + 11);
+  const roads = { v: [], h: [] };
+  const span = (len, arr) => {
+    let p = -r() * 60;
+    for (;;) {
+      const wide = r() < 0.22, w = wide ? 24 : 14;
+      arr.push({ p, w, wide });
+      if (p > len) break;                                     // luôn có một đường nằm ngoài mép để khối cuối đủ nhà
+      p += w + (100 + r() * 120) / Math.max(0.5, P.density);
+    }
+  };
+  span(W, roads.v); span(H, roads.h);
+  const bld = [], signs = [];
+  const clearOf = (x, y, w, h) => {                           // nhà không đè lên quảng trường quanh icon
+    for (const [px, py] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h], [x + w / 2, y + h / 2]]) if (fieldAt(px, py) > T - 0.03) return false;
+    return true;
+  };
+  for (let i = 0; i + 1 < roads.v.length; i++) for (let j = 0; j + 1 < roads.h.length; j++) {
+    const bx = roads.v[i].p + roads.v[i].w + 3, bw = roads.v[i + 1].p - bx - 3;
+    const by = roads.h[j].p + roads.h[j].w + 3, bh = roads.h[j + 1].p - by - 3;
+    if (bw < 20 || bh < 20) continue;
+    const split = (x, y, w, h, depth) => {
+      if (depth > 0 && (w > 46 || h > 46) && r() < 0.85) {
+        if (w > h) { const c = w * (0.35 + r() * 0.3); split(x, y, c - 1.5, h, depth - 1); split(x + c + 1.5, y, w - c - 1.5, h, depth - 1); }
+        else { const c = h * (0.35 + r() * 0.3); split(x, y, w, c - 1.5, depth - 1); split(x, y + c + 1.5, w, h - c - 1.5, depth - 1); }
+        return;
+      }
+      if (w < 8 || h < 8 || !clearOf(x, y, w, h)) return;
+      const b = { x, y, w, h, z: r(), roof: ROOF[(r() * ROOF.length) | 0], neon: r() < 0.28 ? NEON[(r() * NEON.length) | 0] : null, kind: r() };
+      bld.push(b);
+      if (w > 22 && h > 14 && r() < 0.18) signs.push({ x: x + w * 0.2, y: y + h * 0.35, w: w * 0.6, h: Math.min(6, h * 0.25), col: NEON[(r() * NEON.length) | 0], ph: r() * 10, rate: 0.5 + r() * 3, glitch: r() < 0.3 });
+    };
+    split(bx, by, bw, bh, 3);
+  }
+  city = { key, roads, bld, signs };
+  return city;
+}
+
+// Nền vẽ trên card đồ hoạ mỗi khung (xem mine/common.js): trường quanh icon trộn dần cũ→mới nên đường bờ trượt mượt
+const SHADER = `
+const float T = 0.4;
+vec3 paint(vec2 p, vec2 dp) {
+  float x = p.x, y = p.y;
+  float n = tex(x / 1.3, y / 1.3);
+  float f = fieldAt(p) + (tex(x / 4.2, y / 4.2) - 0.5) * 0.08;
+  vec3 c = mix(vec3(13.0, 15.0, 29.0), vec3(18.0, 21.0, 40.0), n);
+  float haze = ss(T - 0.3, T, f) * (1.0 - ss(T, T + 0.02, f));
+  c += mix(vec3(255.0, 47.0, 180.0), vec3(39.0, 230.0, 255.0), tex(x / 6.3 + 3.0, y / 6.3)) * haze * 0.18;
+  if (f > T) {
+    c = mix(c, mix(vec3(21.0, 26.0, 54.0), vec3(16.0, 20.0, 48.0), n * 0.6), 1.0);
+    float gx = mod(x, 18.0), gy = mod(y, 18.0);
+    float fade = ss(T, T + 0.5, f);
+    if (gx < 0.9 || gy < 0.9) c = mix(c, vec3(39.0, 230.0, 255.0), 0.16 * (1.0 - fade * 0.6));
+    float rim = 1.0 - ss(T, T + 0.022, f);
+    c = mix(c, mix(vec3(39.0, 230.0, 255.0), vec3(255.0, 47.0, 180.0), ss(0.35, 0.65, tex(x / 5.1, y / 5.1))), rim * 0.95);
+  }
+  return c + (hash2(dp, 4.0) - 0.5) * 4.0;
+}
+`;
+
+function decorate(g) {
+  const cty = genCity();
+  // đường: vạch giữa đường lớn, vỉa hè mờ (không vẽ đè lên quảng trường)
+  g.save();
+  g.beginPath(); g.rect(0, 0, W, H);
+  g.restore();
+  for (const rd of cty.roads.v) roadLines(g, rd, true);
+  for (const rd of cty.roads.h) roadLines(g, rd, false);
+  // nhà: bóng đổ về phía dưới phải, mái có chi tiết, một số có viền neon
+  for (const b of cty.bld) {
+    const sh = 2 + b.z * 9;
+    g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillRect(b.x + sh * 0.6, b.y + sh, b.w, b.h);
+  }
+  for (const b of cty.bld) {
+    g.fillStyle = b.roof; g.fillRect(b.x, b.y, b.w, b.h);
+    g.fillStyle = 'rgba(255,255,255,0.05)'; g.fillRect(b.x, b.y, b.w, 1.2); g.fillRect(b.x, b.y, 1.2, b.h);
+    g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(b.x + 2.5, b.y + 2.5, b.w - 5, b.h - 5);
+    g.fillStyle = b.roof; g.fillRect(b.x + 3.5, b.y + 3.5, b.w - 7, b.h - 7);
+    if (b.kind < 0.035 && b.w > 26 && b.h > 26 && b.w < 110 && b.h < 110) {           // bãi đáp trên mái
+      const cx = b.x + b.w / 2, cy = b.y + b.h / 2, rr = Math.min(b.w, b.h) * 0.32;
+      g.strokeStyle = 'rgba(255,210,63,0.7)'; g.lineWidth = 1.2; g.beginPath(); g.arc(cx, cy, rr, 0, 7); g.stroke();
+      g.fillStyle = 'rgba(255,210,63,0.75)'; g.font = `bold ${rr}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('H', cx, cy + 0.5);
+    } else {                                                 // máy lạnh, ống thông gió
+      const n = 1 + ((b.w * b.h) / 500 | 0);
+      for (let i = 0; i < Math.min(n, 6); i++) {
+        const u = hash2(b.x * 7 + i, b.y * 3, 9), v = hash2(b.x * 5, b.y * 11 + i, 10);
+        const bw = 3 + u * 6, bh = 3 + v * 5, x = b.x + 4 + u * (b.w - 8 - bw), y = b.y + 4 + v * (b.h - 8 - bh);
+        g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x + 1, y + 1.5, bw, bh);
+        g.fillStyle = 'rgba(150,160,200,0.22)'; g.fillRect(x, y, bw, bh);
+      }
+    }
+    if (b.neon) {
+      g.save(); g.shadowColor = b.neon; g.shadowBlur = 8; g.strokeStyle = b.neon; g.lineWidth = 1.1; g.globalAlpha = 0.85;
+      g.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); g.restore();
+    }
+  }
+}
+function roadLines(g, rd, vertical) {
+  const L = vertical ? H : W, mid = rd.p + rd.w / 2;
+  g.fillStyle = 'rgba(120,130,170,0.08)';                   // vỉa hè
+  if (vertical) { g.fillRect(rd.p - 3, 0, 3, L); g.fillRect(rd.p + rd.w, 0, 3, L); } else { g.fillRect(0, rd.p - 3, L, 3); g.fillRect(0, rd.p + rd.w, L, 3); }
+  g.fillStyle = rd.wide ? 'rgba(255,210,63,0.35)' : 'rgba(200,210,255,0.16)';
+  for (let t = 0; t < L; t += 14) {
+    const x = vertical ? mid - 0.5 : t, y = vertical ? t : mid - 0.5;
+    if (fieldAt(vertical ? mid : t + 3, vertical ? t + 3 : mid) > T - 0.02) continue;
+    if (vertical) g.fillRect(x, y, 1, 7); else g.fillRect(x, y, 7, 1);
+  }
+}
+
+/* ---- xe chạy, xe bay, đèn pha quét, biển hiệu chớp, mưa và giọt bắn ---- */
+let cars = [], flyers = [], drones = [], drops = [], splashes = [], beams = [];
+const glow = (col) => softSprite(col, 32);
+function reset() {
+  const cty = genCity(), r = Math.random;
+  cars = [];
+  const per = P.traffic;
+  for (const [list, vertical] of [[cty.roads.v, true], [cty.roads.h, false]]) for (const rd of list) {
+    const n = Math.round((rd.wide ? 6 : 3) * per * (vertical ? H : W) / 900);
+    for (let i = 0; i < n; i++) {
+      const dir = r() < 0.5 ? 1 : -1;
+      const lane = rd.p + rd.w / 2 + (dir > 0 ? 1 : -1) * rd.w * 0.22;
+      cars.push({ vertical, lane, t: r() * (vertical ? H : W), dir, v: (rd.wide ? 90 : 60) + r() * 50 });
+    }
+  }
+  flyers = [];
+  for (let i = 0; i < Math.round(4 * per); i++) flyers.push(newFlyer(true));
+  drones = [];
+  for (let i = 0; i < Math.round(4 * per); i++) drones.push({ x: r() * W, y: r() * H, vx: (r() - 0.5) * 50, vy: (r() - 0.5) * 50, ph: r() * 6, col: NEON[(r() * NEON.length) | 0] });
+  drops = [];
+  const dn = Math.round(P.rain * 700 * (W * H) / (1920 * 1080));
+  for (let i = 0; i < dn; i++) drops.push({ x: r() * W, y: r() * H, v: 550 + r() * 450, l: 10 + r() * 18, end: r() * H });
+  splashes = [];
+  // đèn pha từ vài toà nhà cao, quét qua lại
+  const tall = cty.bld.filter(b => b.z > 0.8 && b.w > 20).sort(() => r() - 0.5).slice(0, 3);
+  beams = tall.map(b => ({ x: b.x + b.w / 2, y: b.y + b.h / 2, a0: r() * 6.28, sp: 0.15 + r() * 0.2, col: r() < 0.5 ? '120,220,255' : '255,120,220' }));
+}
+function relayout() {
+  const cty = genCity(), r = Math.random;
+  const tall = cty.bld.filter(b => b.z > 0.8 && b.w > 20).sort(() => r() - 0.5).slice(0, 3);
+  beams = tall.map((b, i) => ({ ...(beams[i] || { a0: r() * 6.28, sp: 0.15 + r() * 0.2, col: r() < 0.5 ? '120,220,255' : '255,120,220' }), x: b.x + b.w / 2, y: b.y + b.h / 2 }));
+}
+function newFlyer(anywhere) {
+  const r = Math.random, fromLeft = r() < 0.5;
+  return { x: anywhere ? r() * W : (fromLeft ? -40 : W + 40), y: r() * H, vx: (fromLeft ? 1 : -1) * (120 + r() * 120), vy: (r() - 0.5) * 40, col: NEON[(r() * NEON.length) | 0], trail: [] };
+}
+function step(dt) {
+  const tt = performance.now() / 1000;
+  for (const c of cars) {
+    c.ph ??= Math.random() * 10;
+    const sp = c.v * (0.75 + 0.25 * Math.sin(tt * 0.4 + c.ph) + 0.08 * Math.sin(tt * 1.7 + c.ph * 2));
+    c.t += c.dir * sp * dt; const L = c.vertical ? H : W; if (c.t > L + 40) c.t = -40; if (c.t < -40) c.t = L + 40;
+  }
+  for (let i = 0; i < flyers.length; i++) {
+    const f = flyers[i]; f.x += f.vx * dt; f.y += f.vy * dt;
+    f.trail.push([f.x, f.y]); if (f.trail.length > 18) f.trail.shift();
+    if (f.x < -60 || f.x > W + 60 || f.y < -60 || f.y > H + 60) flyers[i] = newFlyer(false);
+  }
+  for (const d of drones) { d.x += d.vx * dt; d.y += d.vy * dt; if (d.x < -20) d.x = W + 20; if (d.x > W + 20) d.x = -20; if (d.y < -20) d.y = H + 20; if (d.y > H + 20) d.y = -20; }
+  for (const d of drops) {
+    d.y += d.v * dt; d.x += d.v * 0.18 * dt;
+    if (d.y > d.end) { if (splashes.length < 220) splashes.push({ x: d.x, y: d.y, t: 0 }); d.y = -20 - Math.random() * 100; d.x = Math.random() * W; d.end = Math.random() * H; }
+  }
+  for (const sp of splashes) sp.t += dt;
+  splashes = splashes.filter(sp => sp.t < 0.45);
+}
+function overlay(g, now) {
+  const t = now / 1000, cty = genCity();
+  // đèn pha: nón sáng mờ quét chậm
+  g.globalCompositeOperation = 'lighter';
+  for (const b of beams) {
+    const a = b.a0 + Math.sin(t * b.sp) * 1.2, L = Math.max(W, H) * 0.55, wd = 0.07;
+    const gr = g.createRadialGradient(b.x, b.y, 0, b.x, b.y, L);
+    gr.addColorStop(0, `rgba(${b.col},0.11)`); gr.addColorStop(1, `rgba(${b.col},0)`);
+    g.fillStyle = gr; g.beginPath(); g.moveTo(b.x, b.y);
+    g.arc(b.x, b.y, L, a - wd, a + wd); g.closePath(); g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+  // vệt đèn xe: đầu sáng có quầng, vệt dài phía sau
+  g.lineCap = 'round';
+  for (const c of cars) {
+    const x = c.vertical ? c.lane : c.t, y = c.vertical ? c.t : c.lane;
+    const fadeP = 1 - smoothstep(T - 0.12, T - 0.01, fieldAt(x, y));
+    if (fadeP <= 0.01) continue;
+    g.globalAlpha = fadeP;
+    const tx = c.vertical ? 0 : -c.dir * 30, ty = c.vertical ? -c.dir * 30 : 0;
+    const red = (c.dir > 0) === !c.vertical;
+    const col = red ? '255,60,90' : '190,245,255';
+    const gr = g.createLinearGradient(x + tx, y + ty, x, y);
+    gr.addColorStop(0, `rgba(${col},0)`); gr.addColorStop(1, `rgba(${col},0.95)`);
+    g.strokeStyle = gr; g.lineWidth = 2.2; g.beginPath(); g.moveTo(x + tx, y + ty); g.lineTo(x, y); g.stroke();
+    g.globalAlpha = 0.7 * fadeP; g.drawImage(glow(`rgba(${col},0.9)`), x - 6, y - 6, 12, 12); g.globalAlpha = 1;
+  }
+  // biển neon: sáng/tắt theo nhịp, vài cái chập chờn
+  for (const sg of cty.signs) {
+    let on = 0.65 + 0.35 * Math.sin(t * sg.rate * 1.5 + sg.ph);
+    if (sg.glitch && Math.sin(t * 17 + sg.ph * 3) > 0.85) on = 0.1;
+    g.globalAlpha = on * 0.7; g.drawImage(glow(sg.col), sg.x - 10, sg.y - 12, sg.w + 20, sg.h + 24);
+    g.globalAlpha = on; g.fillStyle = sg.col; g.fillRect(sg.x, sg.y, sg.w, sg.h);
+  }
+  g.globalAlpha = 1;
+  // xe bay: chấm sáng với vệt dài
+  for (const f of flyers) {
+    if (f.trail.length > 1) {
+      g.strokeStyle = f.col; g.lineWidth = 1.6; g.globalAlpha = 0.5;
+      g.beginPath(); f.trail.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke();
+    }
+    g.globalAlpha = 1; g.drawImage(glow(f.col), f.x - 9, f.y - 9, 18, 18);
+    g.fillStyle = '#fff'; g.fillRect(f.x - 1.2, f.y - 1.2, 2.4, 2.4);
+  }
+  for (const d of drones) {
+    const blink = Math.sin(t * 5 + d.ph) > 0.3;
+    g.globalAlpha = blink ? 1 : 0.35; g.drawImage(glow(d.col), d.x - 7, d.y - 7, 14, 14);
+    g.fillStyle = '#fff'; g.fillRect(d.x - 0.8, d.y - 0.8, 1.6, 1.6);
+  }
+  g.globalAlpha = 1;
+  if (drops.length) {
+    g.strokeStyle = 'rgba(170,200,255,0.28)'; g.lineWidth = 0.9; g.beginPath();
+    for (const d of drops) { g.moveTo(d.x, d.y); g.lineTo(d.x - d.l * 0.18, d.y - d.l); }
+    g.stroke();
+    g.strokeStyle = 'rgba(170,210,255,0.5)'; g.lineWidth = 0.8;
+    for (const sp of splashes) { const q = sp.t / 0.45; g.globalAlpha = 1 - q; g.beginPath(); g.ellipse(sp.x, sp.y, 1 + q * 6, 0.5 + q * 2.5, 0, 0, 7); g.stroke(); }
+    g.globalAlpha = 1;
+  }
+}
+
+startTheme({
+  shader: SHADER, uniforms: [],
+  defaults: { sigma: 70, warp: 18, density: 1, traffic: 1, rain: 0.45 },
+  live: ['traffic', 'rain'],
+  decorate, reset, relayout, step, overlay,
+});
+</script>
+<script src="share.js"></script>
+</body>
+</html>

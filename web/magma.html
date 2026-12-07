@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorepaper · Magma</title>
+<!-- Shorepaper · Magma: icon nằm trên đảo đá bazan nguội giữa dòng dung nham; mảng vỏ nguội trôi, bọt nổ, tàn lửa bay lên.
+     Tự thiết kế, GPL-3.0. -->
+<link rel="stylesheet" href="mine/theme.css">
+<style>html, body { background: #2a0d06; }</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="mine/common.js"></script>
+<script>
+const T = 0.45;
+const C = {
+  rock: hex('#2b2523'), rockHi: hex('#463c38'), rockLo: hex('#1a1615'),
+  crust: hex('#1d1210'), seam: hex('#ff7a1a'), hot: hex('#ffcf4a'), lava: hex('#ff5a12'), deep: hex('#b8260b'),
+  rim: hex('#6b1c0c'),
+};
+
+// Nền vẽ trên card đồ hoạ mỗi khung (xem mine/common.js): trường quanh icon trộn dần cũ→mới nên đường bờ trượt mượt
+const SHADER = `
+const float T = 0.45;
+vec3 paint(vec2 p, vec2 dp) {
+  float x = p.x, y = p.y, t = uT * u_flow;
+  float f = fieldAt(p) + (tex(x / 3.6, y / 3.6) - 0.5) * 0.12;
+  float n1 = tex(x / 1.4 + 17.0, y / 1.4 + 5.0);
+  vec3 c;
+  if (f > T) {
+    c = mix(vec3(43.0, 37.0, 35.0), vec3(70.0, 60.0, 56.0), ss(0.55, 0.85, n1));
+    c = mix(c, vec3(26.0, 22.0, 21.0), ss(0.4, 0.15, n1) * 0.7);
+    float crack = 1.0 - ss(0.0, 0.025, abs(tex(x / 2.1 + 3.0, y / 2.1 + 61.0) - 0.5));
+    float heat = 1.0 - ss(T, T + 0.25, f);
+    float pulse = 0.85 + 0.15 * sin(uT * 1.7 + x * 0.02);
+    c = mix(c, vec3(255.0, 122.0, 26.0), crack * (0.15 + heat * 0.75) * pulse);
+    c = mix(c, vec3(107.0, 28.0, 12.0), (1.0 - ss(T, T + 0.03, f)) * 0.8);
+  } else {
+    // dung nham chảy: mọi lớp nhiễu trôi theo thời gian, vỏ nguội trôi chậm hơn lớp nóng chảy
+    float d = clamp((T - f) / T, 0.0, 1.0);
+    float m1 = tex((x - t * 16.0) / 1.4 + 17.0, (y + t * 5.0) / 1.4 + 5.0);
+    c = mix(vec3(255.0, 90.0, 18.0), vec3(255.0, 207.0, 74.0), ss(0.3, 0.9, m1) * 0.7);
+    c = mix(c, vec3(184.0, 38.0, 11.0), ss(0.45, 0.2, tex((x + t * 9.0) / 4.5, (y - t * 4.0) / 4.5)) * 0.5);
+    float flow = tex((x - t * 22.0) / 6.2 + y / 20.0, (y + t * 7.0) / 2.3);
+    c = mix(c, vec3(255.0, 207.0, 74.0), ss(0.6, 0.8, flow) * 0.45);
+    float glow = tex((x + t * 11.0) / 8.5 + 40.0, (y - t * 6.0) / 6.0 + 9.0);
+    c = mix(c, vec3(255.0, 240.0, 160.0), ss(0.62, 0.85, glow) * 0.35);
+    float px = x - t * 6.0, py = y + t * 2.0;
+    float plates = tex(px / 1.7 + 90.0, py / 1.7 + 30.0) * 0.45 + tex(px / 2.93 + 13.0, py / 2.31 + 71.0) * 0.35 + tex(px / 0.83, py / 0.77) * 0.2;
+    float coolNear = 1.0 - ss(0.0, 0.22, d);
+    float th = 0.72 - u_crust * 0.16 - coolNear * 0.32;
+    if (plates > th) {
+      float inner = ss(th, th + 0.04, plates);
+      c = mix(c, vec3(29.0, 18.0, 16.0), inner * 0.92);
+      if (inner < 0.9) c = mix(c, vec3(255.0, 122.0, 26.0), (1.0 - inner) * 0.6);
+    }
+  }
+  return c + (hash2(dp, 7.0) - 0.5) * 8.0;
+}
+`;
+
+function decorate(g) {
+  // vài khối đá lởm chởm và cột đá nhỏ trên đảo, không đè icon
+  for (let i = 0; i < 60; i++) {
+    const x = rnd() * W, y = rnd() * H, f = fieldAt(x, y);
+    if (f < T + 0.06 || insideIcon(x, y, 8)) continue;
+    const r = 3 + rnd() * 6;
+    g.fillStyle = 'rgba(0,0,0,0.35)'; g.beginPath(); g.ellipse(x + r * 0.5, y + r * 0.5, r * 1.2, r * 0.8, 0, 0, 7); g.fill();
+    g.fillStyle = '#3c3431'; g.beginPath(); for (let k = 0; k < 6; k++) { const t = k / 6 * 6.283; g.lineTo(x + Math.cos(t) * r * (0.8 + rnd() * 0.4), y + Math.sin(t) * r * (0.7 + rnd() * 0.4)); } g.closePath(); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(x - r * 0.5, y - r * 0.5, r * 0.6, r * 0.3);
+  }
+}
+
+/* ---- dung nham chảy (lớp sáng trôi trong vùng dung nham), bọt nổ, phun nhỏ, tàn lửa, hơi nóng ---- */
+let flowHot = null, flowDark = null, embers = [], bubbles = [], spurts = [];
+function spawnEmber(e) {
+  for (let i = 0; i < 20; i++) { e.x = Math.random() * W; e.y = Math.random() * H; if (fieldAt(e.x, e.y) < T - 0.05) break; }
+  e.vy = -(25 + Math.random() * 45); e.vx = (Math.random() - 0.5) * 18; e.life = 1.5 + Math.random() * 3; e.t = 0; e.s = 3 + Math.random() * 5;
+}
+function lavaPoint(margin) {
+  for (let i = 0; i < 20; i++) { const x = Math.random() * W, y = Math.random() * H; if (fieldAt(x, y) < T - margin) return [x, y]; }
+  return null;
+}
+function reset() {
+  embers = [];
+  const n = Math.round(P.embers * 160 * (W * H) / (1920 * 1080));
+  for (let i = 0; i < n; i++) { const e = {}; spawnEmber(e); e.t = Math.random() * e.life; embers.push(e); }
+  bubbles = []; spurts = [];
+}
+function step(dt) {
+  for (const e of embers) { e.t += dt; e.x += (e.vx + Math.sin(e.t * 3 + e.s) * 8) * dt; e.y += e.vy * dt; if (e.t > e.life) spawnEmber(e); }
+  if (Math.random() < P.bubbles * dt * 10) { const p = lavaPoint(0.12); if (p) bubbles.push({ x: p[0], y: p[1], t: 0, r: 6 + Math.random() * 14 }); }
+  for (const b of bubbles) b.t += dt;
+  bubbles = bubbles.filter(b => b.t < 1.3);
+  // thỉnh thoảng phun một chùm giọt dung nham
+  if (Math.random() < P.bubbles * dt * 0.8) {
+    const p = lavaPoint(0.15);
+    if (p) for (let i = 0; i < 14; i++) { const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.4, v = 60 + Math.random() * 90; spurts.push({ x: p[0], y: p[1], vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 0.9 + Math.random() * 0.6 }); }
+  }
+  for (const d of spurts) { d.t += dt; d.vy += 160 * dt; d.x += d.vx * dt; d.y += d.vy * dt; }
+  spurts = spurts.filter(d => d.t < d.life);
+}
+function overlay(g, now) {
+  const t = now / 1000, sp = P.flow;
+  // dòng chảy: lớp vệt sáng và lớp vệt tối trôi theo hai hướng lệch nhau → mặt dung nham cuộn liên tục
+  g.fillStyle = `rgba(255,110,20,${0.035 + 0.03 * Math.sin(t * 0.9)})`;
+  g.fillRect(0, 0, W, H);
+  for (const b of bubbles) {
+    const p = b.t / 1.3;
+    if (p < 0.65) {
+      const r = b.r * Math.sqrt(p / 0.65);
+      g.drawImage(softSprite('rgba(255,200,90,0.7)', 64), b.x - r * 2, b.y - r * 2, r * 4, r * 4);
+      g.fillStyle = 'rgba(255,225,130,0.85)'; g.beginPath(); g.arc(b.x, b.y, r, 0, 7); g.fill();
+      g.strokeStyle = 'rgba(110,25,5,0.7)'; g.lineWidth = 1.2; g.stroke();
+      g.fillStyle = 'rgba(255,255,220,0.7)'; g.beginPath(); g.arc(b.x - r * 0.35, b.y - r * 0.35, r * 0.25, 0, 7); g.fill();
+    } else {
+      const q = (p - 0.65) / 0.35;
+      g.strokeStyle = `rgba(255,190,90,${0.7 * (1 - q)})`; g.lineWidth = 2;
+      g.beginPath(); g.arc(b.x, b.y, b.r * (1 + q * 1.8), 0, 7); g.stroke();
+    }
+  }
+  g.globalCompositeOperation = 'lighter';
+  for (const d of spurts) {
+    const a = 1 - d.t / d.life;
+    g.globalAlpha = a; g.drawImage(softSprite('rgba(255,200,80,0.9)', 32), d.x - 5, d.y - 5, 10, 10);
+  }
+  for (const e of embers) {
+    const a = Math.sin(Math.PI * Math.min(1, e.t / e.life));
+    g.globalAlpha = a * 0.95;
+    g.drawImage(softSprite('rgba(255,190,80,0.9)', 32), e.x - e.s / 2, e.y - e.s / 2, e.s, e.s);
+  }
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+}
+
+startTheme({
+  shader: SHADER, uniforms: ['crust', 'flow'], animated: true,
+  defaults: { sigma: 80, warp: 30, crust: 0.5, embers: 1, bubbles: 1, flow: 1 },
+  live: ['embers', 'bubbles', 'flow'],
+  decorate, reset, relayout: () => {}, step, overlay,
+});
+</script>
+<script src="share.js"></script>
+</body>
+</html>
