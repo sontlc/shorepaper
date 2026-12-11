@@ -8,6 +8,10 @@ Shorepaper là bản chuyển sang Mac, làm riêng từ [Deskland Preview v0.1.
 
 `web/snowfield.html`, `web/dunes.html`, `web/starlight.html`, `web/neoncity.html`, `web/circuit.html` dùng khung chung `web/mine/common.js`: trường quanh icon (tổng Gauss theo khoảng cách tới icon), lớp tĩnh vẽ lại khi icon/thông số đổi (chuyển mờ 0,9 giây), phần chuyển động vẽ mỗi khung ~30 hình/giây. Ảnh nhỏ: `electron build/make-thumbs.js`. Các chủ đề có ổ khoá (bản trả phí của Deskland, không có mã nguồn) được ẩn khỏi trang cài đặt.
 
+## Theo giờ trong ngày
+
+Menu thanh trạng thái → "Theo giờ trong ngày": (1) chỉnh màu hình nền theo đồng hồ thật, từ bình minh, sáng, trưa, hoàng hôn tới đêm, chuyển mượt mỗi 30 giây bằng một lớp màu nhân phủ lên; (2) thêm tự đổi cảnh: sáng và trưa theo mùa của tháng hiện tại (Spring, Summer, Autumn, Winter), chiều là Seaside, tối là Neon City, đêm là Starlight (mùa đông là Snowfield). Khi chọn (2) thì "Tự đổi chủ đề" theo phút tạm không chạy. Lưu ở `tod` trong settings.json.
+
 ## Cách chạy
 
 - Cửa sổ hình nền ở tầng desktop: dưới icon Finder, trên hình nền gốc của macOS. Mỗi màn hình một cửa sổ; icon trên màn hình nào thì đất liền vẽ ở màn hình đó.

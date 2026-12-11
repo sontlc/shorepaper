@@ -36,7 +36,7 @@ function log(msg) {
 }
 
 // ---------------------------------------------------------------- cài đặt (cùng định dạng settings.json bản Windows)
-const settings = { theme: 'beach', lang: 'auto', params: {}, rotate: 0 };
+const settings = { theme: 'beach', lang: 'auto', params: {}, rotate: 0, tod: 0 };
 function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
@@ -44,6 +44,7 @@ function loadSettings() {
     if (typeof j.lang === 'string') settings.lang = j.lang;
     if (j.params && typeof j.params === 'object') settings.params = j.params;
     if (typeof j.rotate === 'number') settings.rotate = j.rotate;
+    if (typeof j.tod === 'number') settings.tod = j.tod;
   } catch {}
 }
 let saveTimer = null;
@@ -87,9 +88,55 @@ function nextTheme(why) {
   if (list.length) switchTheme(list[Math.floor(Math.random() * list.length)], why);
 }
 setInterval(() => {
-  if (!settings.rotate || manualPause || locked || sleeping) return;
+  if (!settings.rotate || settings.tod === 2 || manualPause || locked || sleeping) return;
   if (Date.now() - lastSwitch >= settings.rotate * 60000) nextTheme('tự đổi sau ' + settings.rotate + ' phút');
 }, 15000);
+
+
+// ---------------------------------------------------------------- theo giờ trong ngày (kiểu KoiArt: bình minh → đêm)
+// settings.tod: 0 = tắt, 1 = chỉnh màu theo giờ, 2 = chỉnh màu + tự đổi cảnh theo giờ và mùa
+const TOD_KEYS = [   // [giờ thập phân, màu nhân (r,g,b), tên giai đoạn]
+  [0, [62, 76, 128], 'Night'], [4.5, [70, 84, 140], 'Night'], [5.5, [205, 198, 236], 'Dawn'], [6.75, [255, 222, 196], 'Sunrise'],
+  [9, [255, 252, 246], 'Morning'], [12, [255, 255, 252], 'Midday'], [15.5, [255, 244, 222], 'Midday'], [17, [255, 226, 180], 'Golden hour'],
+  [18.25, [255, 188, 148], 'Sunset'], [19.25, [168, 148, 206], 'Dusk'], [21, [84, 96, 150], 'Night'], [24, [62, 76, 128], 'Night'],
+];
+function todNow(d = new Date()) {
+  const h = d.getHours() + d.getMinutes() / 60;
+  for (let i = 1; i < TOD_KEYS.length; i++) {
+    const a = TOD_KEYS[i - 1], b = TOD_KEYS[i];
+    if (h <= b[0]) {
+      const k = (h - a[0]) / Math.max(1e-6, b[0] - a[0]);
+      return { rgb: a[1].map((v, j) => Math.round(v + (b[1][j] - v) * k)), name: k < 0.5 ? a[2] : b[2], h };
+    }
+  }
+  return { rgb: TOD_KEYS[0][1], name: 'Night', h };
+}
+const SEASON_BY_MONTH = ['winter', 'winter', 'spring', 'spring', 'spring', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter'];
+function todThemeFor(d = new Date()) {   // cảnh theo giờ và mùa
+  const { name } = todNow(d), season = SEASON_BY_MONTH[d.getMonth()];
+  const cold = season === 'winter';
+  switch (name) {
+    case 'Night': return cold ? 'snowfield' : 'starlight';
+    case 'Dusk': return 'neoncity';
+    case 'Sunset': case 'Golden hour': return cold ? 'snowfield' : 'seaside';
+    case 'Dawn': case 'Sunrise': return season === 'spring' ? 'spring' : 'meadow';
+    default: return season;                        // sáng, trưa: cảnh theo mùa
+  }
+}
+const TOD_JS = (rgb, on) => `(function(){var o=document.getElementById('__tod');if(!${on}){if(o)o.remove();return}
+if(!o){o=document.createElement('div');o.id='__tod';o.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:999;mix-blend-mode:multiply;transition:background-color 20s linear';document.body.appendChild(o)}
+o.style.backgroundColor='rgb(${rgb.join(',')})'})()`;
+function applyTod(w) {
+  if (!w || !w.win || w.win.isDestroyed()) return;
+  const t = todNow();
+  w.win.webContents.executeJavaScript(TOD_JS(t.rgb, !!settings.tod)).catch(() => {});
+}
+const applyTodAll = () => { for (const w of walls.values()) if (w.ready) applyTod(w); };
+setInterval(() => {
+  if (!settings.tod || manualPause || locked || sleeping) return;
+  applyTodAll();
+  if (settings.tod === 2) { const id = todThemeFor(); if (id !== settings.theme && themeInfo(id)) switchTheme(id, 'theo giờ'); }
+}, 30000);
 
 // ---------------------------------------------------------------- ngôn ngữ giao diện: chỉ tiếng Anh
 const sysLang = () => 'en';
@@ -443,6 +490,7 @@ function onWallMessage(w, msg) {
   postWallTo(w, powerMsg());
   w.lastIcons = '';
   pollIcons(true);
+  applyTod(w);
 }
 
 function splitN(s, sep, n) {
@@ -867,6 +915,16 @@ function updateTray() {
       label: 'Tự đổi chủ đề', submenu: [[0, 'Tắt'], [5, 'Mỗi 5 phút'], [15, 'Mỗi 15 phút'], [30, 'Mỗi 30 phút'], [60, 'Mỗi 1 giờ'], [180, 'Mỗi 3 giờ']].map(([m, label]) => ({
         label, type: 'radio', checked: (settings.rotate || 0) === m,
         click: () => { settings.rotate = m; lastSwitch = Date.now(); saveSoon(); log('Tự đổi chủ đề: ' + (m ? m + ' phút' : 'tắt')); updateTray(); },
+      })),
+    },
+    {
+      label: 'Theo giờ trong ngày', submenu: [[0, 'Tắt'], [1, 'Chỉnh màu theo giờ (bình minh → đêm)'], [2, 'Chỉnh màu + đổi cảnh theo giờ và mùa']].map(([m, label]) => ({
+        label, type: 'radio', checked: (settings.tod || 0) === m,
+        click: () => {
+          settings.tod = m; saveSoon(); log('Theo giờ trong ngày: ' + m);
+          if (m === 2) { const id = todThemeFor(); if (id !== settings.theme && themeInfo(id)) switchTheme(id, 'theo giờ'); }
+          applyTodAll(); updateTray();
+        },
       })),
     },
     { label: 'Đổi chủ đề khác ngay', click: () => nextTheme('bấm tay') },
