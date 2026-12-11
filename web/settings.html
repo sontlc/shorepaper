@@ -282,6 +282,10 @@
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M1.8 8h12.4M8 1.8c1.8 1.7 2.7 3.8 2.7 6.2S9.8 12.5 8 14.2C6.2 12.5 5.3 10.4 5.3 8S6.2 3.5 8 1.8z"/></svg>
       <select id="lang" data-i18n-title="language" aria-label="Language"></select>
     </label>
+    <label class="lang-row" style="display:inline-flex;margin-right:14px" title="Time of day">
+      <span style="margin-right:6px;font-size:12px">Time of day</span>
+      <select id="tod" aria-label="Time of day"><option value="0">Off</option><option value="1">Tint by hour (dawn to night)</option><option value="2">Tint + change scene by hour and season</option></select>
+    </label>
     <button class="ghost-btn" id="arrangeBtn" type="button" style="margin-right:14px"></button>
     <label class="switch-row" data-i18n-title="autostartTitle" title="开机后自动运行 Deskland">
       <span data-i18n="autostart">开机自动启动</span><input type="checkbox" id="autostart"><i class="switch"></i>
@@ -617,6 +621,7 @@ function flashSaved() {
   }, 700);
 }
 
+$('tod').addEventListener('change', e => send({ t: 'tod', v: +e.target.value }));
 $('autostart').addEventListener('change', e => send({ t: 'autostart', v: e.target.checked }));
 $('adaptive').addEventListener('change', e => setParam('adaptive', e.target.checked ? 1 : 0));
 $('autostartWarnOk').addEventListener('click', () => { state.autostartWarn = false; showAutostartWarn(); send({ t: 'autostartWarnSeen' }); });
@@ -793,6 +798,7 @@ function onHost(m) {
       state.params = m.params || {};
       state.screen = m.screen;
       $('autostart').checked = !!m.autostart;
+      $('tod').value = String(m.tod || 0);
       state.autostartWarn = !!m.autostartWarn;
       state.autostartSw = m.autostartSw || '';
       showAutostartWarn();
@@ -820,6 +826,8 @@ function onHost(m) {
     state.icons = m;
     toPreview(m);
     updateFoot();
+  } else if (m.t === 'todChanged') {
+    $('tod').value = String(m.v || 0);
   } else if (m.t === 'autostart') {
     $('autostart').checked = !!m.v;
   } else if (m.t === 'recProgress') {

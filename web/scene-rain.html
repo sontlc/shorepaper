@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorepaper · Scene · rain</title>
+<!-- Tranh vẽ có hiệu ứng chuyển động. Tự thiết kế, GPL-3.0. -->
+<style>html, body { margin: 0; height: 100%; overflow: hidden; background: #222; }
+#bg { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover; display: block; }
+#fx { position: fixed; inset: 0; pointer-events: none; }</style>
+</head>
+<body>
+<img id="bg" alt="">
+<canvas id="fx"></canvas>
+<script>const SCENE = 'rain';</script>
+<script src="mine/scene.js"></script>
+</body>
+</html>

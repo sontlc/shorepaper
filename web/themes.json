@@ -1527,6 +1527,234 @@
       "status": "locked",
       "locked": true,
       "thumb": "url(thumbs/lotus.webp) center / cover no-repeat, radial-gradient(circle at 72% 36%, #f39abb 0 4%, transparent 4.5%), radial-gradient(circle at 70% 42%, #8fd08a 0 15%, #2f6b5a 15.5% 16.5%, transparent 17%), radial-gradient(circle at 26% 64%, #a8dc9a 0 14%, #2f6b5a 14.5% 15.5%, transparent 16%), radial-gradient(circle at 46% 26%, #6fbf95 0 9%, #2f6b5a 9.5% 10.5%, transparent 11%), radial-gradient(circle at 52% 74%, #9fd69a 0 7%, transparent 7.5%), #317375"
+    },
+    {
+      "id": "rain",
+      "adaptive": false,
+      "name": "Rainy window",
+      "desc": "Rain streaks down the glass of a cosy room, the desk lamp glows softly",
+      "page": "scene-rain.html",
+      "status": "ready",
+      "product": "free",
+      "thumb": "url(thumbs/rain.jpg) center / cover no-repeat, #567",
+      "thumbSource": "custom",
+      "groups": [
+        {
+          "name": "Effects",
+          "params": [
+            {
+              "key": "amount",
+              "label": "Amount",
+              "hint": "How many raindrops, flakes, petals or fireflies",
+              "min": 0,
+              "max": 3,
+              "step": 0.05,
+              "default": 1,
+              "format": "times"
+            },
+            {
+              "key": "speed",
+              "label": "Speed",
+              "hint": "How fast things move",
+              "min": 0.2,
+              "max": 3,
+              "step": 0.05,
+              "default": 1,
+              "format": "times"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "christmas",
+      "adaptive": false,
+      "name": "Christmas village",
+      "desc": "Snow falls on a little village, the tree star twinkles",
+      "page": "scene-christmas.html",
+      "status": "ready",
+      "product": "free",
+      "thumb": "url(thumbs/christmas.jpg) center / cover no-repeat, #567",
+      "thumbSource": "custom",
+      "groups": [
+        {
+          "name": "Effects",
+          "params": [
+            {
+              "key": "amount",
+              "label": "Amount",
+              "hint": "How many raindrops, flakes, petals or fireflies",
+              "min": 0,
+              "max": 3,
+              "step": 0.05,
+              "default": 1,
+              "format": "times"
+            },
+            {
+              "key": "speed",
+              "label": "Speed",
+              "hint": "How fast things move",
+              "min": 0.2,
+              "max": 3,
+              "step": 0.05,
+              "default": 1,
+              "format": "times"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "autumnfield",
+      "adaptive": false,
+      "name": "Autumn farm",
+      "desc": "Golden fields with leaves drifting by and smoke from the farmhouse chimney",
+      "page": "scene-autumnfield.html",
+      "status": "ready",
+      "product": "free",
+      "thumb": "url(thumbs/autumnfield.jpg) center / cover no-repeat, #567",
+      "thumbSource": "custom",
+      "groups": [
+        {
+          "name": "Effects",
+          "params": [
+            {
+              "key": "amount",
+              "label": "Amount",
+              "hint": "How many raindrops, flakes, petals or fireflies",
+              "min": 0,
+              "max": 3,
+              "step": 0.05,
+              "default": 1,
+              "format": "times"
+            },
+            {
+              "key": "speed",
+              "label": "Speed",
+              "hint": "How fast things move",
+              "min": 0.2,
+              "max": 3,
+              "step": 0.05,
+              "default": 1,
+              "format": "times"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "winterlake",
+      "adaptive": false,
+      "name": "Frozen lake",
+      "desc": "A snowy cabin by an icy lake, snowfall, chimney smoke and glints on the ice",
+      "page": "scene-winterlake.html",
+      "status": "ready",
+      "product": "free",
+      "thumb": "url(thumbs/winterlake.jpg) center / cover no-repeat, #567",
+      "thumbSource": "custom",
+      "groups": [
+        {
+          "name": "Effects",
+          "params": [
+            {
+              "key": "amount",
+              "label": "Amount",
+              "hint": "How many raindrops, flakes, petals or fireflies",
+              "min": 0,
+              "max": 3,
+              "step": 0.05,
+              "default": 1,
+              "format": "times"
+            },
+            {
+              "key": "speed",
+              "label": "Speed",
+              "hint": "How fast things move",
+              "min": 0.2,
+              "max": 3,
+              "step": 0.05,
+              "default": 1,
+              "format": "times"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fireflies",
+      "adaptive": false,
+      "name": "Firefly meadow",
+      "desc": "Dusk over a quiet meadow with fireflies blinking in the grass",
+      "page": "scene-fireflies.html",
+      "status": "ready",
+      "product": "free",
+      "thumb": "url(thumbs/fireflies.jpg) center / cover no-repeat, #567",
+      "thumbSource": "custom",
+      "groups": [
+        {
+          "name": "Effects",
+          "params": [
+            {
+              "key": "amount",
+              "label": "Amount",
+              "hint": "How many raindrops, flakes, petals or fireflies",
+              "min": 0,
+              "max": 3,
+              "step": 0.05,
+              "default": 1,
+              "format": "times"
+            },
+            {
+              "key": "speed",
+              "label": "Speed",
+              "hint": "How fast things move",
+              "min": 0.2,
+              "max": 3,
+              "step": 0.05,
+              "default": 1,
+              "format": "times"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "springwall",
+      "adaptive": false,
+      "name": "Spring garden",
+      "desc": "Blossom petals drift over a rose wall and a seaside village",
+      "page": "scene-springwall.html",
+      "status": "ready",
+      "product": "free",
+      "thumb": "url(thumbs/springwall.jpg) center / cover no-repeat, #567",
+      "thumbSource": "custom",
+      "groups": [
+        {
+          "name": "Effects",
+          "params": [
+            {
+              "key": "amount",
+              "label": "Amount",
+              "hint": "How many raindrops, flakes, petals or fireflies",
+              "min": 0,
+              "max": 3,
+              "step": 0.05,
+              "default": 1,
+              "format": "times"
+            },
+            {
+              "key": "speed",
+              "label": "Speed",
+              "hint": "How fast things move",
+              "min": 0.2,
+              "max": 3,
+              "step": 0.05,
+              "default": 1,
+              "format": "times"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

@@ -73,9 +73,15 @@ function readyThemes() {
 
 // ---------------------------------------------------------------- tự đổi chủ đề sau mỗi khoảng thời gian (phút; 0 = tắt)
 let lastSwitch = Date.now();
+// Chủ đề dạng tranh (scene-*) không chừa chỗ trống quanh icon: Mac tự xếp icon desktop theo loại (Kind)
+function sortIconsForScene(id) {
+  if (!IS_MAC || !/^(rain|christmas|autumnfield|winterlake|fireflies|springwall)$/.test(id)) return;
+  execFile('/usr/bin/osascript', ['-e', 'tell application "Finder" to set arrangement of icon view options of window of desktop to arranged by kind'], { timeout: 15000 }, (err) => log(err ? 'Không xếp icon theo loại được: ' + String(err.message).slice(0, 120) : 'Đã xếp icon desktop theo loại'));
+}
 function switchTheme(id, why) {
   if (!themeInfo(id) || id === settings.theme) return;
   settings.theme = id;
+  sortIconsForScene(id);
   saveSoon();
   reloadWalls();
   postSettings(JSON.stringify({ t: 'themeChanged', id }));
@@ -514,7 +520,7 @@ function onSettingsMessage(s) {
       postSettings(JSON.stringify({
         t: 'init', theme: settings.theme, params: settings.params,
         screen: { w: Math.round(d.bounds.width * d.scaleFactor), h: Math.round(d.bounds.height * d.scaleFactor) },
-        autostart: isAutoStart(), autostartWarn: false, autostartSw: '',
+        tod: settings.tod || 0, autostart: isAutoStart(), autostartWarn: false, autostartSw: '',
         lang: settings.lang, langEff: effLang(), langSys: sysLang(),
       }));
       if (primaryWall()?.lastIcons) postSettings(primaryWall().lastIcons);
@@ -537,6 +543,7 @@ function onSettingsMessage(s) {
       if (!info) { postSettings(JSON.stringify({ t: 'themeChanged', id: settings.theme })); return; }
       if (m.id === settings.theme) return;
       settings.theme = m.id;
+      sortIconsForScene(m.id);
       saveSoon();
       reloadWalls();
       lastSwitch = Date.now();
@@ -550,6 +557,12 @@ function onSettingsMessage(s) {
       saveSoon();
       postSettings(JSON.stringify({ t: 'lang', v: settings.lang, eff: effLang(), sys: sysLang() }));
       break;
+    case 'tod': {
+      settings.tod = [0, 1, 2].includes(m.v) ? m.v : 0; saveSoon(); log('Theo giờ trong ngày: ' + settings.tod);
+      if (settings.tod === 2) { const id = todThemeFor(); if (id !== settings.theme && themeInfo(id)) switchTheme(id, 'theo giờ'); }
+      applyTodAll(); updateTray();
+      break;
+    }
     case 'autostart':
       setAutoStart(!!m.v);
       postSettings(JSON.stringify({ t: 'autostart', v: isAutoStart() }));
@@ -923,7 +936,7 @@ function updateTray() {
         click: () => {
           settings.tod = m; saveSoon(); log('Theo giờ trong ngày: ' + m);
           if (m === 2) { const id = todThemeFor(); if (id !== settings.theme && themeInfo(id)) switchTheme(id, 'theo giờ'); }
-          applyTodAll(); updateTray();
+          applyTodAll(); updateTray(); postSettings(JSON.stringify({ t: 'todChanged', v: m }));
         },
       })),
     },
